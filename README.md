@@ -1,162 +1,256 @@
-# Food Delivery Analytics
+# Food Delivery Sales & Profit Analytics
 
-An end-to-end analytics project for a food-delivery business: synthetic data
-generation, a validated ETL pipeline, a PostgreSQL analytics view, and a
-Streamlit dashboard.
+An end-to-end data engineering project that transforms raw food delivery data into structured, analytics-ready datasets using Python, Pandas, and PostgreSQL, with an interactive Streamlit dashboard for exploring sales, profitability, and order performance.
 
-## What changed in this version
+## Project Overview
 
-The refactor addresses the review findings and adds the three visible
-functional requirements.
+Food delivery businesses generate large volumes of transactional data across customers, orders, products, and order items. Analyzing this data effectively requires a reliable process for extracting, cleaning, validating, transforming, and storing information.
 
-### Functional requirements
+This project implements a local ETL pipeline that processes food delivery datasets, loads structured data into PostgreSQL, and supports business analysis through SQL queries and an interactive dashboard.
 
-| ID | Requirement | Where it is implemented |
-|---|---|---|
-| FR-01 | Top brand for the current month, with net sales and units | **Key Insights** tab. Defaults to the current month when data exists and falls back to the latest available month with an explicit label. Also lists the top five brands for that month. |
-| FR-02 | Best-selling product by units for week, month and year, with net sales | **Key Insights** tab. All three periods are shown side by side. Ties are broken by net sales, then product name. |
-| FR-03 | Top five products by net sales for a year, with a monthly trend for each | **Key Insights** tab. The year is selectable, the top five are ranked, and a multi-line monthly chart shows each product. |
+## Key Features
 
-Each panel is backed by its own SQL aggregate, so additional requirement
-panels can be added without changing the ETL or the main filtered-data query.
+- **ETL Pipeline:** Extracts raw CSV data, transforms datasets using Pandas, and loads the results into PostgreSQL.
+- **Data Validation:** Checks data quality and identifies missing or inconsistent values.
+- **Relational Database:** Organizes customers, orders, products, and order items into structured tables.
+- **SQL Analytics:** Supports sales, revenue, profitability, and order-performance analysis.
+- **Interactive Dashboard:** Uses Streamlit and Plotly to visualize key business metrics.
+- **Reproducible Workflow:** Separates extraction, transformation, loading, validation, and analytics logic into dedicated files.
+- **Credential Protection:** Keeps environment variables and local configuration files out of version control.
 
-### Code-quality fixes
+## Technology Stack
 
-- **One loader.** `src/load_data.py` was deleted. `src/pipeline.py` is the only
-  loader and uses `executemany`.
-- **One column contract.** `src/config.py` owns every table's column list. The
-  INSERT statements, validation and loader all derive from it.
-- **One cancellation rule.** `sql/analytics.sql` excludes cancelled orders at
-  the view level. The dashboard no longer repeats
-  `WHERE order_status <> 'cancelled'`.
-- **SQL-side filtering.** Sidebar date, category and brand filters are passed
-  to PostgreSQL. The dashboard no longer downloads the whole view and filters
-  it in pandas.
-- **No dead validation script.** `src/validate.py` is now a real module called
-  by the pipeline, with named thresholds and no import-time work. It can also
-  be run on its own with `python -m src.validate`.
-- **Shared period logic.** `dashboard/transforms.py` owns period bounds,
-  labels and trend grouping so every tab labels periods the same way.
-- **No `sys.path` hacks.** `src/` and `dashboard/` are packages. The project is
-  installed in editable mode, and `run.py` launches Streamlit from the root.
-- **No string hacks.** Period headings come from a lookup table instead of
-  `f"{grain}ly Report".replace(...)`.
-- **Separated I/O.** `transform_data()` no longer writes CSV files; the
-  explicit `write_processed_data()` step does.
-- **Logging.** ETL modules use `logging` instead of `print`.
-- **Warnings fixed.** Text-column detection uses
-  `select_dtypes(include=["object", "str"])`, and dashboard reads use a
-  SQLAlchemy engine instead of a raw psycopg2 connection.
-- **Ruff and tests.** `ruff check .` passes, and `pytest` covers the period
-  helpers, schema contract and validation rules.
+| Technology | Purpose |
+|---|---|
+| Python | ETL development and data processing |
+| Pandas | Data cleaning and transformation |
+| PostgreSQL | Relational database and data storage |
+| SQL | Business analytics and aggregations |
+| Streamlit | Interactive dashboard |
+| Plotly | Interactive charts and visualizations |
+| pytest | Testing and validation |
+| Git and GitHub | Version control |
 
-## Project layout
+## Architecture
 
+```text
+                Raw CSV Datasets
+                       |
+                       v
+              Data Extraction
+                       |
+                       v
+           Cleaning & Transformation
+                  (Pandas)
+                       |
+                       v
+                Data Validation
+                       |
+                       v
+                PostgreSQL DB
+                       |
+              +--------+--------+
+              |                 |
+              v                 v
+        SQL Analytics     Streamlit App
+                                |
+                                v
+                       Interactive Dashboard
 ```
+
+## Project Structure
+
+```text
 food-delivery-analytics/
-├── dashboard/
-│   ├── app.py          # Streamlit UI
-│   ├── queries.py      # parameterised read-only SQL
-│   └── transforms.py   # pure period/trend helpers
+│
 ├── data/
-│   ├── raw/            # generated source CSVs (git-ignored)
-│   └── processed/      # cleaned CSVs (git-ignored)
+│   ├── raw/                  # Local source CSV files
+│   └── processed/            # Local transformed datasets
+│
+├── dashboard/
+│   └── app.py                # Streamlit dashboard
+│
 ├── sql/
-│   └── analytics.sql   # order_item_metrics view + business rules
+│   └── analytics.sql         # Analytical SQL queries
+│
 ├── src/
-│   ├── config.py       # paths and the single column contract
-│   ├── database.py     # psycopg2 cursor + SQLAlchemy engine
-│   ├── generate_data.py
-│   ├── init_db.py      # applies schema.sql and analytics.sql
-│   ├── pipeline.py     # extract → transform → validate → write → load
-│   ├── schema.sql
-│   └── validate.py
-├── tests/
-├── pyproject.toml
+│   ├── database.py           # PostgreSQL connection
+│   ├── generate_data.py      # Synthetic data generation
+│   ├── load_data.py          # Data loading logic
+│   ├── pipeline.py           # ETL orchestration
+│   ├── schema.sql            # Database schema
+│   └── validate.py           # Data quality validation
+│
+├── .env                      # Local environment variables
+├── .gitignore
 ├── requirements.txt
-└── run.py              # launch the dashboard from the project root
+└── README.md
 ```
 
-## Setup
+## Prerequisites
 
-1. Create and activate a virtual environment.
+Install the following before running the project:
 
-   ```powershell
-   python -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   ```
+- Python 3.10 or later
+- PostgreSQL
+- Git
+- Visual Studio Code or another Python editor
 
-2. Install dependencies and the local package.
+## Installation and Setup
 
-   ```powershell
-   pip install -r requirements.txt
-   pip install -e .
-   ```
+### 1. Clone the repository
 
-3. Create `.env` in the project root:
+```bash
+git clone https://github.com/Santhuji/food-delivery-Pipeline.git
+cd food-delivery-Pipeline
+```
 
-   ```dotenv
-   DB_HOST=localhost
-   DB_PORT=5432
-   DB_NAME=food_delivery_analytics
-   DB_USER=postgres
-   DB_PASSWORD=your-password
-   ```
+### 2. Create a virtual environment
 
-4. Create the database if it does not exist, then apply the schema and view.
-
-   ```powershell
-   python -m src.init_db
-   ```
-
-5. Generate data and run the ETL pipeline.
-
-   ```powershell
-   python -m src.generate_data
-   python -m src.pipeline
-   ```
-
-   The generator uses `SEED = 42` and ends at today's date by default so the
-   current-week/month/year views have data. Set `DATA_END_DATE=YYYY-MM-DD` to
-   create a fixed snapshot instead.
-
-6. Launch the dashboard.
-
-   ```powershell
-   python run.py
-   ```
-
-   After `pip install -e .`, `streamlit run dashboard/app.py` also works.
-
-## Business rules
-
-These live in `sql/analytics.sql` so every consumer sees the same numbers:
-
-- **Cancelled orders are excluded** from `order_item_metrics`.
-- **Net sales** = gross sales − discount − refund, floored at zero.
-- **Units sold** count only delivered orders.
-- **Product cost** is recognised only for delivered orders.
-- **Product profit** is net sales minus delivered product cost. Returned
-  orders keep their refund-adjusted revenue and carry no product cost.
-- **The loader** checks the target database name before running
-  `TRUNCATE ... RESTART IDENTITY CASCADE`. `RESTART IDENTITY` resets
-  sequences; `CASCADE` also clears child tables, which is intentional for a
-  full refresh.
-- **Validation stops the pipeline** before the destructive load.
-
-## Quality checks
+**Windows PowerShell**
 
 ```powershell
-ruff check .
-ruff format --check .
-pytest
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 ```
 
-## Notes
+If PowerShell blocks activation, you can use Command Prompt or activate the environment using your preferred Python editor.
 
-- The dashboard queries explicit columns and pushes date/category/brand
-  filters into PostgreSQL. The view and table indexes support those filters.
-- `order_item_metrics` is created by `python -m src.init_db`. Re-run it after
-  editing `sql/analytics.sql`.
-- The data generator's default end date is today. Set `DATA_END_DATE` when a
-  reproducible historical snapshot is needed.
+### 3. Install dependencies
+
+```bash
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+### 4. Configure environment variables
+
+Create a local `.env` file in the project root:
+
+```env
+DB_HOST=localhost
+DB_PORT=5432
+DB_NAME=food_delivery_analytics
+DB_USER=your_postgres_username
+DB_PASSWORD=your_postgres_password
+```
+
+Replace the example username and password with your local PostgreSQL credentials.
+
+**Security:** Never commit `.env` to GitHub. Keep it listed in `.gitignore` and share only a sanitized `.env.example` if configuration documentation is needed.
+
+### 5. Create the PostgreSQL database
+
+Create a database named `food_delivery_analytics` in PostgreSQL.
+
+For example, using `psql`:
+
+```sql
+CREATE DATABASE food_delivery_analytics;
+```
+
+Ensure the database connection settings in `.env` match your PostgreSQL configuration.
+
+### 6. Run the ETL pipeline
+
+From the project root, execute:
+
+```bash
+python src/pipeline.py
+```
+
+The pipeline runs the project's ETL workflow and loads the datasets into PostgreSQL according to the implemented pipeline logic.
+
+**Note:** Running the pipeline may replace existing records in its target tables. Back up any data you need before rerunning it.
+
+### 7. Launch the dashboard
+
+```bash
+python -m streamlit run dashboard/app.py
+```
+
+Streamlit will provide a local URL, typically:
+
+```text
+http://localhost:8501
+```
+
+Open that address in your browser to explore the dashboard.
+
+## Analytics Use Cases
+
+The project is designed to support analysis such as:
+
+- **Sales Analysis:** Examine revenue across products and order periods.
+- **Profitability Analysis:** Evaluate profit and margin using available selling-price, discount, refund, and product-cost data.
+- **Order Analysis:** Investigate order volumes and transaction patterns.
+- **Product Performance:** Compare product-level sales and profitability.
+- **Customer Analysis:** Explore customer purchasing patterns using available customer and order data.
+- **Data Quality:** Validate datasets before using them for reporting.
+
+The actual metrics and visualizations depend on the SQL queries and dashboard components implemented in the project.
+
+## Data Model
+
+The project uses four primary entities:
+
+| Table | Description |
+|---|---|
+| `customers` | Customer-related information |
+| `orders` | Order-level transaction details |
+| `products` | Product names, brands, and product types |
+| `order_items` | Products purchased per order, including quantities, selling prices, discounts, refunds, and product costs |
+
+The relationships between these entities support transactional analysis and product-level profitability calculations.
+
+## Testing and Validation
+
+Run the project's tests with:
+
+```bash
+python -m pytest
+```
+
+Use the validation module and tests to check data quality and confirm that the ETL workflow behaves as expected.
+
+## Data Privacy
+
+- Raw and processed CSV files are kept locally and excluded from the public repository.
+- Environment variables and database credentials must not be committed.
+- Use synthetic or appropriately anonymized data when demonstrating the project publicly.
+
+## Future Enhancements
+
+Potential improvements include:
+
+- Schedule ETL runs using Apache Airflow.
+- Add incremental loading and change data capture.
+- Introduce automated data-quality checks.
+- Containerize the application with Docker.
+- Deploy the pipeline and database on AWS or another cloud platform.
+- Add structured logging, retry handling, and failure alerts.
+- Implement larger-scale processing using Apache Spark and PySpark.
+- Add CI workflows to automate testing.
+
+## Learning Outcomes
+
+This project demonstrates practical experience with:
+
+- ETL pipeline design and implementation
+- Python-based data transformation
+- Relational database modeling
+- PostgreSQL integration
+- SQL-based business analytics
+- Data validation and testing
+- Dashboard development
+- Git-based project organization
+
+## Author
+
+**Santhosh Kumar G**
+
+- GitHub: [@Santhuji](https://github.com/Santhuji)
+
+---
+
+*Built as a hands-on project to develop practical data engineering skills through data ingestion, transformation, database loading, validation, and analytics.*
