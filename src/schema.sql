@@ -41,3 +41,10 @@ ON order_items(order_id);
 
 CREATE INDEX IF NOT EXISTS idx_order_items_product_id
 ON order_items(product_id);
+
+-- The dashboard filters the analytics view by these product dimensions.
+CREATE INDEX IF NOT EXISTS idx_products_brand
+ON products(brand);
+
+CREATE INDEX IF NOT EXISTS idx_products_type
+ON products(product_type);

@@ -1,256 +1,184 @@
+"""Extract, transform, validate and load the food-delivery dataset.
 
-from pathlib import Path
-import sys
+Run from the project root with::
+
+    python -m src.pipeline
+"""
+
+from __future__ import annotations
+
+import logging
 import time
 
 import pandas as pd
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-RAW_DIR = BASE_DIR / "data" / "raw"
-PROCESSED_DIR = BASE_DIR / "data" / "processed"
+from src.config import (
+    DATETIME_COLUMNS,
+    EXPECTED_DATABASE,
+    FILES,
+    INSERT_QUERIES,
+    INTEGER_COLUMNS,
+    NUMERIC_COLUMNS,
+    PROCESSED_DIR,
+    RAW_DIR,
+    TABLE_COLUMNS,
+    TABLE_ORDER,
+)
+from src.database import get_cursor
+from src.validate import validate_data
 
-sys.path.insert(0, str(BASE_DIR / "src"))
-from database import get_connection
-
-FILES = {
-    "customers": "customers.csv",
-    "products": "products.csv",
-    "orders": "orders.csv",
-    "order_items": "order_items.csv",
-}
-
-REQUIRED_COLUMNS = {
-    "customers": ["customer_id", "customer_name"],
-    "products": ["product_id", "product_name", "brand", "product_type"],
-    "orders": [
-        "order_id", "order_datetime", "customer_id",
-        "delivery_area", "order_status"
-    ],
-    "order_items": [
-        "order_item_id", "order_id", "product_id", "quantity",
-        "unit_selling_price", "discount_amount",
-        "refund_amount", "unit_product_cost"
-    ],
-}
-
-INSERT_QUERIES = {
-    "customers": """
-        INSERT INTO customers (customer_id, customer_name)
-        VALUES (%s, %s)
-    """,
-    "products": """
-        INSERT INTO products (
-            product_id, product_name, brand, product_type
-        ) VALUES (%s, %s, %s, %s)
-    """,
-    "orders": """
-        INSERT INTO orders (
-            order_id, order_datetime, customer_id,
-            delivery_area, order_status
-        ) VALUES (%s, %s, %s, %s, %s)
-    """,
-    "order_items": """
-        INSERT INTO order_items (
-            order_item_id, order_id, product_id, quantity,
-            unit_selling_price, discount_amount,
-            refund_amount, unit_product_cost
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-    """,
-}
-
-INSERT_COLUMNS = {
-    "customers": ["customer_id", "customer_name"],
-    "products": ["product_id", "product_name", "brand", "product_type"],
-    "orders": [
-        "order_id", "order_datetime", "customer_id",
-        "delivery_area", "order_status"
-    ],
-    "order_items": [
-        "order_item_id", "order_id", "product_id", "quantity",
-        "unit_selling_price", "discount_amount",
-        "refund_amount", "unit_product_cost"
-    ],
-}
+LOGGER = logging.getLogger(__name__)
 
 
-def extract_data():
-    print("\n1. EXTRACTING DATA")
-    data = {}
+def extract_data() -> dict[str, pd.DataFrame]:
+    """Read every source CSV into a dictionary of dataframes."""
+    LOGGER.info("1. Extracting data from %s", RAW_DIR)
+    data: dict[str, pd.DataFrame] = {}
 
-    for name, filename in FILES.items():
-        path = RAW_DIR / filename
+    for name in TABLE_ORDER:
+        path = RAW_DIR / FILES[name]
 
         if not path.exists():
             raise FileNotFoundError(f"Missing source file: {path}")
 
         data[name] = pd.read_csv(path)
-        print(f"{name}: {len(data[name]):,} rows extracted")
+        LOGGER.info("%s: %s rows extracted", name, f"{len(data[name]):,}")
 
     return data
 
 
-def transform_data(data):
-    print("\n2. TRANSFORMING DATA")
+def transform_data(
+    data: dict[str, pd.DataFrame],
+) -> dict[str, pd.DataFrame]:
+    """Clean strings and coerce columns to their expected types.
 
-    for name, required in REQUIRED_COLUMNS.items():
-        df = data[name].copy()
-        df.columns = df.columns.str.strip()
+    This function has no I/O side effects. Writing processed CSV files is a
+    separate, explicit step in :func:`write_processed_data`.
+    """
+    LOGGER.info("2. Transforming data")
 
-        missing = set(required) - set(df.columns)
+    for name, frame in data.items():
+        frame = frame.copy()
+        frame.columns = frame.columns.str.strip()
+
+        missing = set(TABLE_COLUMNS[name]) - set(frame.columns)
         if missing:
-            raise ValueError(
-                f"{name} is missing columns: {sorted(missing)}"
+            raise ValueError(f"{name} is missing columns: {sorted(missing)}")
+
+        # Pandas 3 deprecates selecting only "object"; including "str" keeps
+        # the text-cleaning step valid for both old and new string dtypes.
+        text_columns = frame.select_dtypes(include=["object", "str"]).columns
+        for column in text_columns:
+            frame[column] = frame[column].map(
+                lambda value: value.strip() if isinstance(value, str) else value
             )
 
-        for col in df.select_dtypes(include="object").columns:
-            df[col] = df[col].apply(
-                lambda value: value.strip()
-                if isinstance(value, str) else value
+        data[name] = frame
+
+    for name, columns in NUMERIC_COLUMNS.items():
+        for column in columns:
+            data[name][column] = pd.to_numeric(
+                data[name][column],
+                errors="raise",
             )
 
-        data[name] = df
+    for name, columns in INTEGER_COLUMNS.items():
+        for column in columns:
+            if data[name][column].isna().any():
+                # Validation produces a more specific message than astype().
+                continue
+            data[name][column] = data[name][column].astype("int64")
 
-    for name, key in [
-        ("customers", "customer_id"),
-        ("products", "product_id"),
-        ("orders", "order_id"),
-        ("order_items", "order_item_id"),
-    ]:
-        df = data[name]
-
-        if df[key].isna().any():
-            raise ValueError(f"{name} contains missing {key} values")
-
-        if df[key].duplicated().any():
-            raise ValueError(f"{name} contains duplicate {key} values")
-
-    data["orders"]["order_datetime"] = pd.to_datetime(
-        data["orders"]["order_datetime"], errors="raise"
-    )
-
-    numeric_columns = {
-        "customers": ["customer_id"],
-        "products": ["product_id"],
-        "orders": ["order_id", "customer_id"],
-        "order_items": [
-            "order_item_id", "order_id", "product_id", "quantity",
-            "unit_selling_price", "discount_amount",
-            "refund_amount", "unit_product_cost"
-        ],
-    }
-
-    for name, columns in numeric_columns.items():
-        for col in columns:
-            data[name][col] = pd.to_numeric(
-                data[name][col], errors="raise"
+    for name, columns in DATETIME_COLUMNS.items():
+        for column in columns:
+            data[name][column] = pd.to_datetime(
+                data[name][column],
+                errors="raise",
             )
 
-            if data[name][col].isna().any():
-                raise ValueError(f"{name}.{col} contains missing values")
+    return data
 
-    if (data["order_items"]["quantity"] <= 0).any():
-        raise ValueError("Order item quantity must be greater than zero")
 
-    for col in [
-        "unit_selling_price", "unit_product_cost",
-        "discount_amount", "refund_amount"
-    ]:
-        if (data["order_items"][col] < 0).any():
-            raise ValueError(f"order_items.{col} cannot be negative")
-
-    allowed_statuses = {"delivered", "cancelled", "returned"}
-    statuses = set(data["orders"]["order_status"].dropna().unique())
-
-    if not statuses.issubset(allowed_statuses):
-        raise ValueError("Orders contain unsupported order statuses")
-
-    if data["orders"]["order_status"].isna().any():
-        raise ValueError("Orders contain missing order statuses")
-
-    if not data["orders"]["customer_id"].isin(
-        data["customers"]["customer_id"]
-    ).all():
-        raise ValueError("Orders contain customer IDs not found in customers")
-
-    if not data["order_items"]["order_id"].isin(
-        data["orders"]["order_id"]
-    ).all():
-        raise ValueError("Order items contain unknown order IDs")
-
-    if not data["order_items"]["product_id"].isin(
-        data["products"]["product_id"]
-    ).all():
-        raise ValueError("Order items contain unknown product IDs")
-
+def write_processed_data(data: dict[str, pd.DataFrame]) -> None:
+    """Persist the cleaned dataframes as CSV files."""
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
 
-    for name, df in data.items():
-        df.to_csv(PROCESSED_DIR / FILES[name], index=False)
-
-    print("Transformation and validation completed")
-    return data
-
-
-def load_data(data):
-    print("\n3. LOADING DATA INTO POSTGRESQL")
-
-    expected_db = "food_delivery_analytics"
-
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT current_database()")
-            actual_db = cur.fetchone()[0]
-
-            if actual_db != expected_db:
-                raise RuntimeError(
-                    f"Wrong database: {actual_db}. "
-                    f"Expected {expected_db}. No data loaded."
-                )
-
-            cur.execute("""
-                TRUNCATE TABLE
-                    order_items, orders, products, customers
-                RESTART IDENTITY CASCADE
-            """)
-
-            for name in [
-                "customers", "products", "orders", "order_items"
-            ]:
-                df = data[name]
-                columns = INSERT_COLUMNS[name]
-
-                rows = [
-                    tuple(None if pd.isna(value) else value for value in row)
-                    for row in df[columns].itertuples(
-                        index=False, name=None
-                    )
-                ]
-
-                if rows:
-                    cur.executemany(INSERT_QUERIES[name], rows)
-
-                print(f"{name}: {len(rows):,} rows loaded")
-
-    print("Database transaction committed successfully")
+    for name in TABLE_ORDER:
+        path = PROCESSED_DIR / FILES[name]
+        data[name].to_csv(path, index=False)
+        LOGGER.info("Wrote %s", path.relative_to(PROCESSED_DIR.parent.parent))
 
 
-def run_pipeline():
-    start = time.time()
+def load_data(data: dict[str, pd.DataFrame]) -> None:
+    """Replace the PostgreSQL tables with the transformed data.
+
+    The database name is checked before the destructive TRUNCATE. All rows are
+    inserted with one ``executemany`` call per table, inside a single
+    transaction.
+    """
+    with get_cursor() as cur:
+        cur.execute("SELECT current_database()")
+        actual_db = cur.fetchone()[0]
+
+        if actual_db != EXPECTED_DATABASE:
+            raise RuntimeError(
+                f"Wrong database: {actual_db}. "
+                f"Expected {EXPECTED_DATABASE}. No data loaded."
+            )
+
+        # RESTART IDENTITY resets any sequences. CASCADE also clears child
+        # tables, so this must stay a full-refresh operation.
+        cur.execute(
+            """
+            TRUNCATE TABLE
+                order_items, orders, products, customers
+            RESTART IDENTITY CASCADE
+            """
+        )
+
+        for name in TABLE_ORDER:
+            frame = data[name]
+            columns = TABLE_COLUMNS[name]
+
+            rows = [
+                tuple(None if pd.isna(value) else value for value in row)
+                for row in frame[list(columns)].itertuples(index=False, name=None)
+            ]
+
+            if rows:
+                cur.executemany(INSERT_QUERIES[name], rows)
+
+            LOGGER.info("%s: %s rows loaded", name, f"{len(rows):,}")
+
+    LOGGER.info("Database transaction committed successfully")
+
+
+def run_pipeline() -> None:
+    """Run the complete ETL pipeline."""
+    started = time.perf_counter()
 
     try:
         data = extract_data()
         data = transform_data(data)
+        LOGGER.info("3. Validating data")
+        validate_data(data)
+        LOGGER.info("4. Writing processed CSV files")
+        write_processed_data(data)
+        LOGGER.info("5. Loading data into PostgreSQL")
         load_data(data)
-
-        print(
-            f"\nETL PIPELINE SUCCESSFUL in "
-            f"{time.time() - start:.2f} seconds"
-        )
-
-    except Exception as error:
-        print(f"\nETL PIPELINE FAILED: {error}")
+    except Exception:
+        LOGGER.exception("ETL pipeline failed")
         raise
+
+    elapsed = time.perf_counter() - started
+    LOGGER.info("ETL pipeline succeeded in %.2f seconds", elapsed)
+
+
+def main() -> None:
+    """Configure logging and start the pipeline."""
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    run_pipeline()
 
 
 if __name__ == "__main__":
-    run_pipeline()
+    main()

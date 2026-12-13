@@ -1,17 +1,58 @@
+"""Generate the reproducible synthetic food-delivery dataset.
 
-from pathlib import Path
+Run from the project root with::
+
+    python -m src.generate_data
+
+The random seed fixes the values. The end date defaults to today so the
+dashboard's current-week/month/year views have data; set the ``DATA_END_DATE``
+environment variable (YYYY-MM-DD) to create a fixed snapshot instead.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+
 import numpy as np
 import pandas as pd
 
+from src.config import FILES, RAW_DIR, TABLE_COLUMNS
+
+LOGGER = logging.getLogger(__name__)
+
 SEED = 42
-rng = np.random.default_rng(SEED)
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR / "data" / "raw"
-DATA_DIR.mkdir(parents=True, exist_ok=True)
+# Dataset size. These are named instead of being scattered through the loops.
+PRODUCT_COUNT = 36
+CUSTOMER_COUNT = 300
+ORDER_COUNT = 2500
+MIN_PRODUCT_COST = 20
+MAX_PRODUCT_COST = 350
+MIN_MARKUP = 1.05
+MAX_MARKUP = 1.65
+LOSS_LEADER_EVERY = 9
+LOSS_LEADER_MARKUP = 0.75
+MIN_ITEMS_PER_ORDER = 1
+MAX_ITEMS_PER_ORDER = 4
+MIN_QUANTITY = 1
+MAX_QUANTITY = 5
+MAX_DISCOUNT_RATE = 0.12
+MIN_REFUND_RATE = 0.25
+MAX_REFUND_RATE = 1.0
 
-brands = ["FreshFarm", "DailyBasket", "UrbanBite", "NatureChoice", "QuickMart", "GoldenHarvest"]
-categories = [
+DATA_START_DATE = pd.Timestamp("2025-01-01")
+DEFAULT_DATA_END_DATE = pd.Timestamp.today().normalize()
+
+BRANDS = (
+    "FreshFarm",
+    "DailyBasket",
+    "UrbanBite",
+    "NatureChoice",
+    "QuickMart",
+    "GoldenHarvest",
+)
+CATEGORIES = (
     "Fruits",
     "Vegetables",
     "Pulses",
@@ -20,98 +61,165 @@ categories = [
     "Dairy",
     "Bakery",
     "Staples",
-    "Personal Care"
-]
-areas = ["Indiranagar", "Whitefield", "Koramangala", "Jayanagar", "HSR Layout", "Malleshwaram"]
-products = []
+    "Personal Care",
+)
+DELIVERY_AREAS = (
+    "Indiranagar",
+    "Whitefield",
+    "Koramangala",
+    "Jayanagar",
+    "HSR Layout",
+    "Malleshwaram",
+)
+ORDER_STATUSES = ("delivered", "cancelled", "returned")
+# Most orders are delivered; the smaller buckets make status filters useful.
+ORDER_STATUS_PROBABILITIES = (0.90, 0.07, 0.03)
 
-for i in range(1, 37):
-    category = categories[(i - 1) % len(categories)]
-    brand = brands[(i - 1) % len(brands)]
-    cost = int(rng.integers(20, 350))
-    price = int(cost * rng.uniform(1.05, 1.65))
 
-    if i % 9 == 0:
-        price = max(1, int(cost * 0.75))
+def _data_end_date() -> pd.Timestamp:
+    """Return the configured end date, defaulting to today."""
+    override = os.getenv("DATA_END_DATE")
+    return pd.Timestamp(override) if override else DEFAULT_DATA_END_DATE
 
-    products.append({
-        "product_id": i,
-        "product_name": f"{brand} {category[:-1] if category.endswith('s') else category} {i:02d}",
-        "brand": brand,
-        "product_type": category,
-        "unit_product_cost": cost,
-        "unit_selling_price": price
-    })
 
-products_df = pd.DataFrame(products)
+def build_products(rng: np.random.Generator) -> list[dict[str, object]]:
+    """Create products with a mix of normal margins and loss leaders."""
+    products: list[dict[str, object]] = []
 
-customers_df = pd.DataFrame({
-    "customer_id": range(1, 301),
-    "customer_name": [f"Customer {i:03d}" for i in range(1, 301)]
-})
+    for index in range(1, PRODUCT_COUNT + 1):
+        category = CATEGORIES[(index - 1) % len(CATEGORIES)]
+        brand = BRANDS[(index - 1) % len(BRANDS)]
+        cost = int(rng.integers(MIN_PRODUCT_COST, MAX_PRODUCT_COST))
+        price = int(cost * rng.uniform(MIN_MARKUP, MAX_MARKUP))
 
-orders = []
-order_items = []
-item_id = 1
+        # Every ninth product is a deliberate loss leader so the profitability
+        # views have negative-margin examples to display.
+        if index % LOSS_LEADER_EVERY == 0:
+            price = max(1, int(cost * LOSS_LEADER_MARKUP))
 
-start_date = pd.Timestamp("2025-01-01")
-end_date = pd.Timestamp("2026-10-01")
-days = (end_date - start_date).days
+        product_name = category[:-1] if category.endswith("s") else category
+        products.append(
+            {
+                "product_id": index,
+                "product_name": f"{brand} {product_name} {index:02d}",
+                "brand": brand,
+                "product_type": category,
+                "unit_product_cost": cost,
+                "unit_selling_price": price,
+            }
+        )
 
-for order_id in range(1, 2501):
-    order_date = start_date + pd.Timedelta(
-        days=int(rng.integers(0, days)),
-        hours=int(rng.integers(8, 23)),
-        minutes=int(rng.integers(0, 60))
+    return products
+
+
+def build_customers() -> pd.DataFrame:
+    """Create a simple, stable customer dimension."""
+    return pd.DataFrame(
+        {
+            "customer_id": range(1, CUSTOMER_COUNT + 1),
+            "customer_name": [
+                f"Customer {index:03d}" for index in range(1, CUSTOMER_COUNT + 1)
+            ],
+        }
     )
 
-    status = rng.choice(
-        ["delivered", "cancelled", "returned"],
-        p=[0.90, 0.07, 0.03]
+
+def build_orders(
+    products: list[dict[str, object]],
+    rng: np.random.Generator,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Create orders and their order-item rows."""
+    orders: list[dict[str, object]] = []
+    order_items: list[dict[str, object]] = []
+    item_id = 1
+
+    end_date = _data_end_date()
+    # The +1 makes end_date itself a possible order date.
+    days = max((end_date - DATA_START_DATE).days + 1, 1)
+
+    for order_id in range(1, ORDER_COUNT + 1):
+        order_date = DATA_START_DATE + pd.Timedelta(
+            days=int(rng.integers(0, days)),
+            hours=int(rng.integers(8, 23)),
+            minutes=int(rng.integers(0, 60)),
+        )
+        status = str(rng.choice(ORDER_STATUSES, p=ORDER_STATUS_PROBABILITIES))
+
+        orders.append(
+            {
+                "order_id": order_id,
+                "order_datetime": order_date,
+                "customer_id": int(rng.integers(1, CUSTOMER_COUNT + 1)),
+                "delivery_area": str(rng.choice(DELIVERY_AREAS)),
+                "order_status": status,
+            }
+        )
+
+        item_count = int(rng.integers(MIN_ITEMS_PER_ORDER, MAX_ITEMS_PER_ORDER + 1))
+        for _ in range(item_count):
+            product = products[int(rng.integers(0, len(products)))]
+            quantity = int(rng.integers(MIN_QUANTITY, MAX_QUANTITY + 1))
+            unit_price = int(product["unit_selling_price"])
+            unit_cost = int(product["unit_product_cost"])
+            gross = quantity * unit_price
+            discount = round(
+                gross * float(rng.uniform(0, MAX_DISCOUNT_RATE)),
+                2,
+            )
+            if status == "returned":
+                refund = round(
+                    gross * float(rng.uniform(MIN_REFUND_RATE, MAX_REFUND_RATE)),
+                    2,
+                )
+            else:
+                refund = 0.0
+
+            order_items.append(
+                {
+                    "order_item_id": item_id,
+                    "order_id": order_id,
+                    "product_id": product["product_id"],
+                    "quantity": quantity,
+                    "unit_selling_price": unit_price,
+                    "discount_amount": discount,
+                    "refund_amount": refund,
+                    "unit_product_cost": unit_cost,
+                }
+            )
+            item_id += 1
+
+    orders_frame = pd.DataFrame(orders)
+    orders_frame["order_datetime"] = orders_frame["order_datetime"].dt.strftime(
+        "%Y-%m-%d %H:%M:%S"
     )
 
-    orders.append({
-        "order_id": order_id,
-        "order_datetime": order_date,
-        "customer_id": int(rng.integers(1, 301)),
-        "delivery_area": rng.choice(areas),
-        "order_status": status
-    })
+    return orders_frame, pd.DataFrame(order_items)
 
-    for _ in range(int(rng.integers(1, 5))):
-        product = products[int(rng.integers(0, len(products)))]
-        quantity = int(rng.integers(1, 6))
-        unit_price = product["unit_selling_price"]
-        unit_cost = product["unit_product_cost"]
-        gross = quantity * unit_price
-        discount = round(gross * float(rng.uniform(0, 0.12)), 2)
-        refund = round(gross * float(rng.uniform(0.25, 1.0)), 2) if status == "returned" else 0
 
-        order_items.append({
-            "order_item_id": item_id,
-            "order_id": order_id,
-            "product_id": product["product_id"],
-            "quantity": quantity,
-            "unit_selling_price": unit_price,
-            "discount_amount": discount,
-            "refund_amount": refund,
-            "unit_product_cost": unit_cost
-        })
-        item_id += 1
+def write_csv(name: str, frame: pd.DataFrame) -> None:
+    """Write one table using the columns declared in :mod:`src.config`."""
+    path = RAW_DIR / FILES[name]
+    frame.loc[:, list(TABLE_COLUMNS[name])].to_csv(path, index=False)
+    LOGGER.info("Wrote %s (%s rows)", path.name, f"{len(frame):,}")
 
-orders_df = pd.DataFrame(orders)
-items_df = pd.DataFrame(order_items)
 
-orders_df["order_datetime"] = orders_df["order_datetime"].dt.strftime("%Y-%m-%d %H:%M:%S")
+def main() -> None:
+    """Generate all four raw CSV files."""
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
-orders_df.to_csv(DATA_DIR / "orders.csv", index=False)
-items_df.to_csv(DATA_DIR / "order_items.csv", index=False)
-products_df.to_csv(DATA_DIR / "products.csv", index=False)
-customers_df.to_csv(DATA_DIR / "customers.csv", index=False)
+    rng = np.random.default_rng(SEED)
+    products = build_products(rng)
+    customers = build_customers()
+    orders, order_items = build_orders(products, rng)
 
-print("Dataset generated successfully!")
-print(f"Orders: {len(orders_df):,}")
-print(f"Order items: {len(items_df):,}")
-print(f"Products: {len(products_df):,}")
-print(f"Customers: {len(customers_df):,}")
-print(f"Output folder: {DATA_DIR}")
+    RAW_DIR.mkdir(parents=True, exist_ok=True)
+    write_csv("customers", customers)
+    write_csv("products", pd.DataFrame(products))
+    write_csv("orders", orders)
+    write_csv("order_items", order_items)
+
+    LOGGER.info("Dataset generated through %s", _data_end_date().date())
+
+
+if __name__ == "__main__":
+    main()
