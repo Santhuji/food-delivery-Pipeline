@@ -20,13 +20,22 @@ ORDER_ITEM_COLUMNS = (
     "order_item_id",
     "order_datetime",
     "customer_id",
+    "customer_name",
+    "customer_address",
     "delivery_area",
+    "delivery_id",
+    "delivery_agent_name",
     "order_status",
+    "order_source",
     "product_id",
     "product_name",
     "brand",
     "product_type",
+    "variant_id",
+    "variant_name",
+    "quantity_grams",
     "quantity",
+    "total_grams",
     "unit_selling_price",
     "unit_product_cost",
     "gross_sales",
@@ -88,8 +97,8 @@ def _with_expanding_params(
     query: TextClause,
     params: dict[str, object],
 ) -> TextClause:
-    """Tell SQLAlchemy which list parameters should expand into IN clauses."""
-    for name in ("categories", "brands", "product_ids"):
+    """Tell SQLAlchemy which list parameters should expand into IN."""
+    for name in ("categories", "brands", "product_ids", "customer_ids"):
         if name in params:
             query = query.bindparams(bindparam(name, expanding=True))
     return query
@@ -292,7 +301,12 @@ def fetch_monthly_product_trend(
     """Return monthly net sales for the selected products in one year."""
     if not product_ids:
         return pd.DataFrame(
-            columns=["product_id", "product_name", "month_number", "net_sales"]
+            columns=[
+                "product_id",
+                "product_name",
+                "month_number",
+                "net_sales",
+            ]
         )
 
     where, params = _where(
@@ -324,5 +338,136 @@ def fetch_monthly_product_trend(
         params,
     )
 
+    with engine.connect() as connection:
+        return pd.read_sql_query(query, connection, params=params)
+
+
+def fetch_top_customers_for_year(
+    engine: Engine,
+    year: int,
+    categories: Sequence[str],
+    brands: Sequence[str],
+    limit: int = 5,
+) -> pd.DataFrame:
+    """Return top customers by net sales for a calendar year."""
+    where, params = _where(
+        date(year, 1, 1),
+        date(year, 12, 31),
+        categories,
+        brands,
+    )
+    params["limit"] = limit
+    query = _with_expanding_params(
+        text(
+            f"""
+            SELECT
+                customer_id,
+                customer_name,
+                COUNT(DISTINCT order_id) AS orders,
+                SUM(net_sales) AS net_sales
+            FROM order_item_metrics
+            {where}
+            GROUP BY customer_id, customer_name
+            ORDER BY net_sales DESC, orders DESC, customer_name ASC
+            LIMIT :limit
+            """
+        ),
+        params,
+    )
+    with engine.connect() as connection:
+        return pd.read_sql_query(query, connection, params=params)
+
+
+def fetch_period_summary(
+    engine: Engine,
+    start_date: date,
+    end_date: date,
+) -> pd.DataFrame:
+    """Return net sales and order counts per day for an inclusive range."""
+    where, params = _where(start_date, end_date)
+    query = text(
+        f"""
+        SELECT
+            order_datetime::date AS order_date,
+            SUM(net_sales) AS net_sales,
+            COUNT(DISTINCT order_id) AS order_count
+        FROM order_item_metrics
+        {where}
+        GROUP BY order_datetime::date
+        ORDER BY order_date
+        """
+    )
+    with engine.connect() as connection:
+        return pd.read_sql_query(query, connection, params=params)
+
+
+def fetch_monthly_summary(
+    engine: Engine,
+    start_date: date,
+    end_date: date,
+) -> pd.DataFrame:
+    """Return net sales and order counts per month for an inclusive range."""
+    where, params = _where(start_date, end_date)
+    query = text(
+        f"""
+        SELECT
+            DATE_TRUNC('month', order_datetime)::date AS order_month,
+            SUM(net_sales) AS net_sales,
+            COUNT(DISTINCT order_id) AS order_count
+        FROM order_item_metrics
+        {where}
+        GROUP BY DATE_TRUNC('month', order_datetime)
+        ORDER BY order_month
+        """
+    )
+    with engine.connect() as connection:
+        return pd.read_sql_query(query, connection, params=params)
+
+
+def fetch_monthly_customer_trend(
+    engine: Engine,
+    customer_ids: Sequence[int],
+    year: int,
+    categories: Sequence[str],
+    brands: Sequence[str],
+) -> pd.DataFrame:
+    """Return monthly net sales for selected customers in one year."""
+    if not customer_ids:
+        return pd.DataFrame(
+            columns=[
+                "customer_id",
+                "customer_name",
+                "month_number",
+                "net_sales",
+            ]
+        )
+    where, params = _where(
+        date(year, 1, 1),
+        date(year, 12, 31),
+        categories,
+        brands,
+    )
+    params["customer_ids"] = list(customer_ids)
+    where = (
+        f"{where} AND customer_id IN :customer_ids"
+        if where
+        else " WHERE customer_id IN :customer_ids"
+    )
+    query = _with_expanding_params(
+        text(
+            f"""
+            SELECT
+                customer_id,
+                customer_name,
+                EXTRACT(MONTH FROM order_datetime)::int AS month_number,
+                SUM(net_sales) AS net_sales
+            FROM order_item_metrics
+            {where}
+            GROUP BY customer_id, customer_name, month_number
+            ORDER BY customer_id, month_number
+            """
+        ),
+        params,
+    )
     with engine.connect() as connection:
         return pd.read_sql_query(query, connection, params=params)

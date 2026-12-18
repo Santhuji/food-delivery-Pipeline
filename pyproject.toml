@@ -5,26 +5,29 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "food-delivery-analytics"
 version = "0.1.0"
-description = "ETL pipeline and Streamlit dashboard for food-delivery sales analytics"
+description = "ETL, analytics dashboard, and ordering app for food delivery"
 requires-python = ">=3.11"
 dependencies = [
+    "fastapi>=0.110",
     "numpy>=1.26",
+    "pydantic>=2.9",
     "pandas>=2.2",
     "plotly>=5.24",
     "psycopg2-binary>=2.9",
     "python-dotenv>=1.0",
     "SQLAlchemy>=2.0,<3",
     "streamlit>=1.40",
+    "uvicorn>=0.29",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.8"]
 
 [tool.setuptools.packages.find]
-include = ["src*", "dashboard*"]
+include = ["src*", "dashboard*", "backend*"]
 
 [tool.ruff]
-line-length = 88
+line-length = 80
 target-version = "py311"
 exclude = [".venv", "data"]
 

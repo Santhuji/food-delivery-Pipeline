@@ -14,15 +14,17 @@ import pandas as pd
 
 from src.config import (
     DATETIME_COLUMNS,
+    DEFAULT_ORDER_SOURCE,
     EXPECTED_DATABASE,
     FILES,
-    INSERT_QUERIES,
     INTEGER_COLUMNS,
     NUMERIC_COLUMNS,
     PROCESSED_DIR,
     RAW_DIR,
     TABLE_COLUMNS,
     TABLE_ORDER,
+    UPSERT_QUERIES,
+    WEB_ORDER_SOURCE,
 )
 from src.database import get_cursor
 from src.validate import validate_data
@@ -109,12 +111,45 @@ def write_processed_data(data: dict[str, pd.DataFrame]) -> None:
         LOGGER.info("Wrote %s", path.relative_to(PROCESSED_DIR.parent.parent))
 
 
-def load_data(data: dict[str, pd.DataFrame]) -> None:
-    """Replace the PostgreSQL tables with the transformed data.
+def _order_rows(cur: object, source: str) -> list[int]:
+    """Return order IDs for one source."""
+    cur.execute(
+        "SELECT order_id FROM orders WHERE order_source = %s",
+        (source,),
+    )
+    return [row[0] for row in cur.fetchall()]
 
-    The database name is checked before the destructive TRUNCATE. All rows are
-    inserted with one ``executemany`` call per table, inside a single
-    transaction.
+
+def _delete_generated_orders(cur: object) -> int:
+    """Delete ETL orders while leaving web orders and their items intact."""
+    order_ids = _order_rows(cur, DEFAULT_ORDER_SOURCE)
+    if not order_ids:
+        return 0
+
+    cur.execute(
+        "DELETE FROM refund_history WHERE order_item_id IN ("
+        "SELECT order_item_id FROM order_items WHERE order_id = ANY(%s)"
+        ")",
+        (order_ids,),
+    )
+    cur.execute(
+        "DELETE FROM order_status_history WHERE order_id = ANY(%s)",
+        (order_ids,),
+    )
+    cur.execute(
+        "DELETE FROM order_items WHERE order_id = ANY(%s)", (order_ids,)
+    )
+    cur.execute("DELETE FROM orders WHERE order_id = ANY(%s)", (order_ids,))
+    return len(order_ids)
+
+
+def load_data(data: dict[str, pd.DataFrame]) -> None:
+    """Refresh generated rows while preserving web-created orders.
+
+    The database name is checked before any change. Generated orders are
+    deleted first so row-level triggers archive them; parent dimensions are
+    then upserted because web orders still reference them. All writes happen
+    in one transaction.
     """
     with get_cursor() as cur:
         cur.execute("SELECT current_database()")
@@ -126,15 +161,12 @@ def load_data(data: dict[str, pd.DataFrame]) -> None:
                 f"Expected {EXPECTED_DATABASE}. No data loaded."
             )
 
-        # RESTART IDENTITY resets any sequences. CASCADE also clears child
-        # tables, so this must stay a full-refresh operation.
         cur.execute(
-            """
-            TRUNCATE TABLE
-                order_items, orders, products, customers
-            RESTART IDENTITY CASCADE
-            """
+            "SELECT COUNT(*) FROM orders WHERE order_source = %s",
+            (WEB_ORDER_SOURCE,),
         )
+        web_count = cur.fetchone()[0]
+        deleted = _delete_generated_orders(cur)
 
         for name in TABLE_ORDER:
             frame = data[name]
@@ -142,13 +174,21 @@ def load_data(data: dict[str, pd.DataFrame]) -> None:
 
             rows = [
                 tuple(None if pd.isna(value) else value for value in row)
-                for row in frame[list(columns)].itertuples(index=False, name=None)
+                for row in frame[list(columns)].itertuples(
+                    index=False, name=None
+                )
             ]
 
             if rows:
-                cur.executemany(INSERT_QUERIES[name], rows)
+                cur.executemany(UPSERT_QUERIES[name], rows)
 
-            LOGGER.info("%s: %s rows loaded", name, f"{len(rows):,}")
+            LOGGER.info("%s: %s rows refreshed", name, f"{len(rows):,}")
+
+        LOGGER.info(
+            "Archived %s generated orders; preserved %s web orders",
+            deleted,
+            web_count,
+        )
 
     LOGGER.info("Database transaction committed successfully")
 

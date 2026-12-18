@@ -61,7 +61,9 @@ def add_period_columns(data: pd.DataFrame, grain: str) -> pd.DataFrame:
     elif grain in ("Week", "Month"):
         frame["_period_sort"] = frame["order_datetime"].dt.normalize()
     elif grain == "Year":
-        frame["_period_sort"] = frame["order_datetime"].dt.to_period("M").dt.start_time
+        frame["_period_sort"] = (
+            frame["order_datetime"].dt.to_period("M").dt.start_time
+        )
     else:
         raise ValueError(f"Unsupported grain: {grain}")
 

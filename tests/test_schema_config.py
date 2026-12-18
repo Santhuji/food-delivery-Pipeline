@@ -9,16 +9,27 @@ from src.config import (
     TABLE_ORDER,
 )
 
+EXPECTED_ORDER = (
+    "customers",
+    "products",
+    "product_variants",
+    "delivery_agents",
+    "price_history",
+    "orders",
+    "order_items",
+    "order_status_history",
+    "refund_history",
+)
+
 
 def test_table_order_respects_foreign_keys() -> None:
-    assert TABLE_ORDER == ("customers", "products", "orders", "order_items")
+    assert TABLE_ORDER == EXPECTED_ORDER
 
 
 def test_insert_sql_is_generated_from_the_column_contract() -> None:
     for table in TABLE_ORDER:
         columns = ", ".join(TABLE_COLUMNS[table])
         placeholders = ", ".join(["%s"] * len(TABLE_COLUMNS[table]))
-
         assert INSERT_QUERIES[table] == (
             f"INSERT INTO {table} ({columns}) VALUES ({placeholders})"
         )

@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Storefront</title>
+  <style>
+    :root{font-family:"Segoe UI",system-ui,sans-serif;color:#17221c;background:#f5f7f2}
+    *{box-sizing:border-box}[hidden]{display:none!important}
+    body{margin:0;min-height:100vh}button,input{font:inherit}
+    button{cursor:pointer;border:0;border-radius:10px;padding:10px 15px;background:#1b7f4b;color:#fff;font-weight:600}
+    button:disabled{opacity:.55;cursor:not-allowed}
+    input{width:100%;padding:11px 12px;border:1px solid #cfd8d0;border-radius:10px;background:#fff}
+    label{display:grid;gap:6px;font-weight:600;font-size:14px}
+    .eyebrow{color:#1b7f4b;font-size:12px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}
+    .muted{color:#607066}.small{font-size:12px;color:#8a968e}
+    .error{color:#a4161a;font-weight:600}.success{color:#1b7f4b;font-weight:600}
+    .auth-page{display:grid;grid-template-columns:1.1fr .9fr;min-height:100vh}
+    .auth-showcase{display:grid;align-items:end;padding:56px;color:#fff;background:radial-gradient(circle at 20% 20%,rgba(141,213,168,.35) 0,transparent 42%),linear-gradient(145deg,#123a27 0%,#1b7f4b 100%)}
+    .showcase-inner{max-width:520px}.auth-showcase .eyebrow{color:#b7ebc9}
+    .auth-showcase h1{margin:10px 0;font-size:clamp(36px,5vw,64px);line-height:1.05}
+    .auth-showcase p{color:#dcefe2;font-size:18px}
+    .showcase-points{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}
+    .showcase-points span{padding:8px 12px;border:1px solid rgba(255,255,255,.25);border-radius:999px;font-size:13px}
+    .auth-panel{display:grid;place-items:center;padding:32px;background:#f5f7f2}
+    .auth-card{width:min(430px,100%);display:grid;gap:16px;padding:36px;background:#fff;border:1px solid #dfe6dd;border-radius:22px;box-shadow:0 24px 60px rgba(23,34,28,.1)}
+    .auth-card h2{margin:-8px 0 -10px;font-size:28px}
+    .auth-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:5px;background:#eef2ed;border-radius:12px}
+    .auth-tabs button{padding:9px;color:#4b5d52;background:transparent;border:0}
+    .auth-tabs button.active{color:#17221c;background:#fff;box-shadow:0 2px 8px rgba(23,34,28,.08)}
+    .password-field{display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px}
+    .link-button{background:transparent;color:#1b7f4b;padding:4px}
+    .hint{margin:-6px 0 0;color:#8a968e;font-size:12px}
+    .secondary-button{width:100%;padding:11px;color:#1b7f4b;background:#e3f3e8}
+    .topbar{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:18px 32px;background:#17221c;color:#fff}
+    .topbar h1{margin:2px 0 0}.topbar .eyebrow{color:#8dd5a8}
+    .topbar nav{display:flex;gap:8px;flex-wrap:wrap}
+    .topbar nav button,.topbar nav a{background:transparent;color:#dce7df;border:1px solid rgba(255,255,255,.2);text-decoration:none;padding:10px 15px;border-radius:10px;font-weight:600}
+    .topbar nav button.active{background:#1b7f4b;border-color:#1b7f4b;color:#fff}
+    .content{max-width:1180px;margin:0 auto;padding:28px 24px 56px}
+    .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px}
+    .panel,.item,.order{background:#fff;border:1px solid #dfe6dd;border-radius:16px;box-shadow:0 8px 24px rgba(23,34,28,.05);padding:18px}
+    .row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+    .layout{display:grid;grid-template-columns:1fr 320px;gap:20px;align-items:start}
+    .stack{display:grid;gap:12px}.hidden{display:none}
+    .qty{display:flex;align-items:center;gap:8px}.qty button{width:32px;padding:6px}
+    .danger{background:transparent;color:#a4161a;padding:4px}
+    .tag{padding:4px 8px;border-radius:8px;background:#f1f4ef;font-size:11px;font-weight:700}
+    ul{list-style:none;padding:0;margin:12px 0;display:grid;gap:8px}
+    li{display:flex;justify-content:space-between;gap:16px}
+    @media(max-width:900px){.auth-page{grid-template-columns:1fr}.auth-showcase{padding:36px}}
+    @media(max-width:760px){.topbar{flex-direction:column;align-items:start}.layout{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <div id="authView" class="auth-page">
+    <section class="auth-showcase">
+      <div class="showcase-inner">
+        <span class="eyebrow">Online ordering</span>
+        <h1 id="brandName">Fresh Basket</h1>
+        <p id="brandTagline">Fresh food, delivered to your door.</p>
+        <div class="showcase-points">
+          <span>Browse fresh products</span>
+          <span>Save your order history</span>
+          <span>Live analytics for your store</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="auth-panel">
+      <form id="authForm" class="auth-card">
+        <span id="authEyebrow" class="eyebrow">Welcome back</span>
+        <h2 id="authTitle">Sign in to order</h2>
+        <p id="authCaption" class="muted">
+          Use your account, or create one if you are new here.
+        </p>
+
+        <div class="auth-tabs" role="tablist">
+          <button id="loginTab" type="button" class="active">Sign in</button>
+          <button id="registerTab" type="button">Create account</button>
+        </div>
+
+        <label>Username
+          <input id="username" autocomplete="username" required />
+        </label>
+
+        <label id="fullNameField" hidden>
+          Full name
+          <input id="fullName" autocomplete="name" required />
+        </label>
+
+        <label>Password
+          <span class="password-field">
+            <input id="password" type="password"
+              autocomplete="current-password" required />
+            <button id="showPassword" type="button" class="link-button">
+              Show
+            </button>
+          </span>
+        </label>
+
+        <label id="confirmField" hidden>
+          Confirm password
+          <input id="confirmPassword" type="password"
+            autocomplete="new-password" required />
+        </label>
+
+        <p id="passwordHint" class="hint" hidden>
+          Use at least 8 characters with a letter and a number.
+        </p>
+        <p id="authError" class="error"></p>
+
+        <button id="authSubmit" type="submit">Sign in</button>
+        <button id="demoBtn" type="button" class="secondary-button" hidden>
+          Use demo account
+        </button>
+      </form>
+    </section>
+  </div>
+
+  <div id="appView" class="hidden">
+    <header class="topbar">
+      <div>
+        <span id="appBrand" class="eyebrow">Fresh Basket</span>
+        <h1>Storefront</h1>
+      </div>
+      <nav>
+        <button id="tabCatalog" type="button" class="active">Catalog</button>
+        <button id="tabCart" type="button">Cart</button>
+        <button id="tabOrders" type="button">Orders</button>
+        <a href="http://localhost:8501" target="_blank" rel="noreferrer">Analytics</a>
+        <button id="logoutBtn" type="button">Sign out</button>
+      </nav>
+    </header>
+    <main class="content">
+      <p class="muted">Signed in as <strong id="userName"></strong></p>
+      <p id="appMessage"></p>
+      <section id="catalogView"></section>
+      <section id="cartView" class="hidden"></section>
+      <section id="ordersView" class="hidden"></section>
+    </main>
+  </div>
+
+<script>
+const DEFAULTS = {
+  store_name: "Fresh Basket",
+  tagline: "Fresh food, delivered to your door.",
+  currency: "INR",
+  locale: "en-IN",
+  demo_users_enabled: true,
+};
+const state = {
+  token: localStorage.getItem("food_token") || "",
+  config: {...DEFAULTS},
+  user: null, catalog: [], orders: [], cart: [], tab: "catalog",
+  deliveryArea: "", confirmation: "", authMode: "login",
+};
+const $ = id => document.getElementById(id);
+const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+})[char]);
+const money = value => new Intl.NumberFormat(state.config.locale, {
+  style: "currency", currency: state.config.currency, maximumFractionDigits: 2,
+}).format(value);
+
+async function api(path, opts={}) {
+  const headers = {"Content-Type": "application/json"};
+  if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
+  const res = await fetch(path, {
+    method: opts.method || "GET", headers,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || `Request failed (${res.status})`);
+  return data;
+}
+
+function applyConfig(config) {
+  state.config = {...DEFAULTS, ...config};
+  $("brandName").textContent = state.config.store_name;
+  $("brandTagline").textContent = state.config.tagline;
+  $("appBrand").textContent = state.config.store_name;
+  $("demoBtn").hidden = !state.config.demo_users_enabled;
+  document.title = state.config.store_name;
+}
+
+function show(view) {
+  $("authView").classList.toggle("hidden", view !== "auth");
+  $("appView").classList.toggle("hidden", view === "auth");
+}
+
+function setAuthMode(mode) {
+  state.authMode = mode;
+  const register = mode === "register";
+  $("loginTab").classList.toggle("active", !register);
+  $("registerTab").classList.toggle("active", register);
+  $("fullNameField").hidden = !register;
+  $("confirmField").hidden = !register;
+  $("passwordHint").hidden = !register;
+  $("authEyebrow").textContent = register ? "Create your account" : "Welcome back";
+  $("authTitle").textContent = register ? "Start ordering in seconds" : "Sign in to order";
+  $("authCaption").textContent = register
+    ? "Make an account to browse the catalog and place orders."
+    : "Use your account, or create one if you are new here.";
+  $("authSubmit").textContent = register ? "Create account" : "Sign in";
+  $("password").autocomplete = register ? "new-password" : "current-password";
+  $("authError").textContent = "";
+}
+
+function setTab(tab) {
+  state.tab = tab;
+  $("tabCatalog").classList.toggle("active", tab === "catalog");
+  $("tabCart").classList.toggle("active", tab === "cart");
+  $("tabOrders").classList.toggle("active", tab === "orders");
+  $("catalogView").classList.toggle("hidden", tab !== "catalog");
+  $("cartView").classList.toggle("hidden", tab !== "cart");
+  $("ordersView").classList.toggle("hidden", tab !== "orders");
+  render();
+}
+
+function setMessage(text, tone) {
+  $("appMessage").textContent = text;
+  $("appMessage").className = text ? tone : "";
+}
+
+function render() {
+  $("userName").textContent = state.user?.full_name || "";
+  const notice = state.confirmation
+    ? `<p class="success">${esc(state.confirmation)}</p>` : "";
+
+  $("catalogView").innerHTML = `
+    <div class="row" style="margin:20px 0">
+      <div><span class="eyebrow">Catalog</span>
+        <h2 style="margin:4px 0 0">Choose your products</h2></div>
+      <span class="small">${state.catalog.length} variants</span>
+    </div>
+    <div class="grid">${state.catalog.map(p => `
+      <article class="item">
+        <div class="row"><span class="tag">${esc(p.product_type)}</span>
+          <span class="small">${esc(p.brand)}</span></div>
+        <h3 style="margin:10px 0 4px">${esc(p.product_name)}</h3>
+        <p class="muted" style="margin:0">${esc(p.variant_name)}</p>
+        <div class="row" style="margin-top:14px">
+          <div><strong>${money(p.unit_selling_price)}</strong>
+            <div class="small">${esc(p.quantity_grams)} g pack</div></div>
+          <button data-add="${p.variant_id}">Add</button>
+        </div>
+      </article>`).join("")}</div>`;
+  $("catalogView").querySelectorAll("[data-add]")
+    .forEach(btn => btn.onclick = () => addToCart(Number(btn.dataset.add)));
+
+  const total = state.cart.reduce(
+    (sum, item) => sum + item.unit_selling_price * item.quantity, 0);
+  $("cartView").innerHTML = notice + (!state.cart.length
+    ? `<div class="panel"><h2>Your cart is empty</h2>
+        <p class="muted">Add a product variant from the catalog.</p></div>`
+    : `<div class="row" style="margin:20px 0"><div>
+          <span class="eyebrow">Checkout</span>
+          <h2 style="margin:4px 0 0">Your cart</h2></div></div>
+       <div class="layout"><div class="stack">${state.cart.map(i => `
+        <article class="item row">
+          <div><h3 style="margin:0">${esc(i.product_name)}</h3>
+            <p class="muted" style="margin:4px 0 0">${esc(i.variant_name)}</p></div>
+          <div class="qty">
+            <button data-dec="${i.variant_id}">-</button>
+            <span>${i.quantity}</span>
+            <button data-inc="${i.variant_id}">+</button></div>
+          <strong>${money(i.unit_selling_price * i.quantity)}</strong>
+          <button class="danger" data-rem="${i.variant_id}">Remove</button>
+        </article>`).join("")}</div>
+        <aside class="panel stack">
+          <h3 style="margin:0">Order summary</h3>
+          <div class="row"><span>Subtotal</span><strong>${money(total)}</strong></div>
+          <label>Delivery area
+            <input id="deliveryArea" placeholder="Indiranagar" maxlength="100" />
+          </label>
+          <p id="cartMsg"></p>
+          <button id="placeOrderBtn">Place order</button>
+        </aside></div>`);
+
+  const area = $("deliveryArea");
+  if (area) {
+    area.value = state.deliveryArea;
+    area.oninput = () => { state.deliveryArea = area.value; };
+  }
+  $("cartView").querySelectorAll("[data-inc]")
+    .forEach(b => b.onclick = () => changeQty(Number(b.dataset.inc), 1));
+  $("cartView").querySelectorAll("[data-dec]")
+    .forEach(b => b.onclick = () => changeQty(Number(b.dataset.dec), -1));
+  $("cartView").querySelectorAll("[data-rem]")
+    .forEach(b => b.onclick = () => removeItem(Number(b.dataset.rem)));
+  const placeBtn = $("placeOrderBtn");
+  if (placeBtn) placeBtn.onclick = checkout;
+
+  $("ordersView").innerHTML = !state.orders.length
+    ? `<div class="panel"><h2>No orders yet</h2>
+        <p class="muted">Your placed orders will appear here.</p></div>`
+    : `<div class="row" style="margin:20px 0"><div>
+          <span class="eyebrow">History</span>
+          <h2 style="margin:4px 0 0">Your orders</h2></div>
+          <span class="small">${state.orders.length} ${state.orders.length === 1 ? "order" : "orders"}</span></div>
+       <div class="stack">${state.orders.map(o => `
+        <article class="order">
+          <div class="row"><div>
+            <h3 style="margin:0">Order #${o.order_id}</h3>
+            <p class="small">${esc(o.order_datetime)}</p></div>
+            <span class="tag">${esc(o.order_status)}</span></div>
+          <p class="muted">${esc(o.delivery_area || "")}</p>
+          <ul>${o.items.map(i => `<li>
+            <span>${i.quantity} x ${esc(i.product_name)} (${esc(i.variant_name)})</span>
+            <span>${money(i.line_total)}</span></li>`).join("")}</ul>
+          <div class="row" style="border-top:1px solid #e6ebe5;padding-top:12px">
+            <span>Total</span><strong>${money(o.total_amount)}</strong></div>
+        </article>`).join("")}</div>`;
+}
+
+function addToCart(variantId) {
+  const item = state.catalog.find(p => p.variant_id === variantId);
+  const existing = state.cart.find(p => p.variant_id === variantId);
+  if (existing) existing.quantity += 1;
+  else state.cart.push({...item, quantity: 1});
+  state.confirmation = "";
+  setMessage("", "");
+  render();
+}
+
+function changeQty(id, delta) {
+  state.cart = state.cart
+    .map(i => i.variant_id === id ? {...i, quantity: i.quantity + delta} : i)
+    .filter(i => i.quantity > 0);
+  render();
+}
+
+function removeItem(id) {
+  state.cart = state.cart.filter(i => i.variant_id !== id);
+  render();
+}
+
+async function checkout() {
+  const msg = $("cartMsg");
+  if (state.deliveryArea.trim().length < 2) {
+    msg.className = "error";
+    msg.textContent = "Enter a delivery area.";
+    return;
+  }
+  try {
+    const order = await api("/api/orders", {
+      method: "POST", token: state.token,
+      body: {
+        delivery_area: state.deliveryArea.trim(),
+        items: state.cart.map(i => ({
+          variant_id: i.variant_id, quantity: i.quantity,
+        })),
+      },
+    });
+    state.confirmation = `Order #${order.order_id} placed successfully.`;
+    state.cart = [];
+    state.orders = await api("/api/orders", {token: state.token});
+    render();
+  } catch (err) {
+    msg.className = "error";
+    msg.textContent = err.message;
+  }
+}
+
+async function loadApp(successMessage="") {
+  state.user = await api("/api/me", {token: state.token});
+  state.catalog = await api("/api/catalog");
+  state.orders = await api("/api/orders", {token: state.token});
+  show("app");
+  setTab("catalog");
+  setMessage(successMessage, successMessage ? "success" : "");
+}
+
+$("authForm").onsubmit = async event => {
+  event.preventDefault();
+  $("authError").textContent = "";
+  $("authSubmit").disabled = true;
+  const registerMode = state.authMode === "register";
+  try {
+    const result = await api(
+      registerMode ? "/api/auth/register" : "/api/auth/login",
+      {method: "POST", body: registerMode
+        ? {
+            username: $("username").value,
+            full_name: $("fullName").value,
+            password: $("password").value,
+            confirm_password: $("confirmPassword").value,
+          }
+        : {
+            username: $("username").value,
+            password: $("password").value,
+          }},
+    );
+    state.token = result.access_token;
+    localStorage.setItem("food_token", state.token);
+    await loadApp(registerMode
+      ? "Account created. You are signed in."
+      : `Welcome back, ${result.user.full_name}.`);
+  } catch (err) {
+    $("authError").textContent = err.message;
+  } finally {
+    $("authSubmit").disabled = false;
+  }
+};
+
+$("loginTab").onclick = () => setAuthMode("login");
+$("registerTab").onclick = () => setAuthMode("register");
+$("showPassword").onclick = () => {
+  const reveal = $("password").type === "password";
+  $("password").type = reveal ? "text" : "password";
+  $("confirmPassword").type = reveal ? "text" : "password";
+  $("showPassword").textContent = reveal ? "Hide" : "Show";
+};
+$("demoBtn").onclick = () => {
+  $("username").value = "alice";
+  $("password").value = "123456";
+  $("authError").textContent = "";
+};
+$("logoutBtn").onclick = () => {
+  localStorage.removeItem("food_token");
+  state.token = "";
+  state.user = null;
+  state.cart = [];
+  state.confirmation = "";
+  setMessage("", "");
+  show("auth");
+  setAuthMode("login");
+};
+$("tabCatalog").onclick = () => setTab("catalog");
+$("tabCart").onclick = () => setTab("cart");
+$("tabOrders").onclick = () => setTab("orders");
+
+api("/api/config").then(applyConfig).catch(() => {}).finally(() => {
+  if (state.token) loadApp().catch(() => {
+    localStorage.removeItem("food_token");
+    state.token = "";
+    show("auth");
+  });
+  else show("auth");
+});
+</script>
+</body>
+</html>

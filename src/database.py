@@ -54,7 +54,7 @@ def get_connection() -> psycopg2.extensions.connection:
 
 @contextmanager
 def get_cursor() -> Iterator[psycopg2.extensions.cursor]:
-    """Yield a cursor, commit/rollback on exit, and always close the connection."""
+    """Yield a cursor and always commit/rollback and close the connection."""
     connection = get_connection()
 
     try:

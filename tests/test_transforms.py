@@ -55,7 +55,9 @@ def test_period_name_matches_grain() -> None:
     assert period_name(date(2026, 1, 5), date(2026, 1, 11), "Week") == (
         "05 Jan – 11 Jan 2026"
     )
-    assert period_name(date(2026, 1, 1), date(2026, 1, 31), "Month") == ("January 2026")
+    assert period_name(date(2026, 1, 1), date(2026, 1, 31), "Month") == (
+        "January 2026"
+    )
     assert period_name(date(2026, 1, 1), date(2026, 12, 31), "Year") == "2026"
 
 
@@ -94,4 +96,6 @@ def test_category_trend_reuses_the_same_period_labels() -> None:
         "02 Jan 2026",
         "01 Mar 2026",
     ]
-    assert trend.loc[trend["product_type"] == "Dairy", "net_sales"].sum() == 23.0
+    assert (
+        trend.loc[trend["product_type"] == "Dairy", "net_sales"].sum() == 23.0
+    )
