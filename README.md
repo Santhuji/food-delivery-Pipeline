@@ -198,8 +198,8 @@ DB_PASSWORD=your_postgres_password
 
 APP_ENV=development
 APP_SECRET_KEY=replace-with-a-long-random-secret
-ADMIN_USERNAME=system
-ADMIN_PASSWORD=123456
+ADMIN_USERNAME=your_admin_username
+ADMIN_PASSWORD=replace-with-a-strong-admin-password
 SEED_DEMO_USERS=true
 API_BASE_URL=http://127.0.0.1:8000
 DASHBOARD_URL=http://127.0.0.1:8501
@@ -301,16 +301,14 @@ python run.py
 http://127.0.0.1:8501
 ```
 
-Sign in from the storefront with an admin account (`system` / `123456` in local development) to be handed straight to the dashboard. The dashboard also has a fallback form that uses the same backend login endpoint. A **Log out** button appears in the sidebar after sign-in. `APP_ENV=production` refuses to start if the admin password is still `123456`.
+Sign in from the storefront with the admin credentials you configured in `.env` to be handed straight to the dashboard. The dashboard also has a fallback form that uses the same backend login endpoint. A **Log out** button appears in the sidebar after sign-in. `APP_ENV=production` refuses to start with the default demo password.
 
 ## Credentials
 
-| Login | Username | Password | Result |
-|---|---|---|---|
-| Shared storefront login | `system` | `123456` | Admin is redirected to analytics |
-| Shared storefront login | `alice` | `123456` | Customer enters the storefront |
-| Shared storefront login | `bob` | `123456` | Customer enters the storefront |
-| Shared storefront login | `charlie` | `123456` | Customer enters the storefront |
+| Login | Credentials | Result |
+|---|---|---|
+| Shared storefront login | Use `ADMIN_USERNAME` and `ADMIN_PASSWORD` from `.env` | Admin is redirected to analytics |
+| Shared storefront login | Create an account on the storefront, or use a demo account from your local seed process | Customer enters the storefront |
 
 Customers can also create their own account from the storefront login page. A new username must be 3-50 characters (`A-Z`, `0-9`, `_`, `.`, `-`), and the password must be 8-100 characters with at least one letter and one number. Usernames are normalized to lowercase, so `Store.Owner` and `store.owner` are the same account.
 
@@ -339,7 +337,7 @@ The defaults are intentionally convenient for a local demo. Before exposing the 
 
 1. Set `APP_ENV=production`.
 2. Set a long, random `APP_SECRET_KEY` (for example, from a secrets manager). Production startup refuses the default development secret and the `.env.example` placeholder.
-3. Set a unique `ADMIN_USERNAME` and strong `ADMIN_PASSWORD`. Production startup refuses the default `123456` admin password.
+3. Set a unique `ADMIN_USERNAME` and strong `ADMIN_PASSWORD`. Production startup refuses the default demo password.
 4. Leave `SEED_DEMO_USERS=false` so public users cannot sign in with demo credentials.
 5. Set `STORE_NAME`, `STORE_TAGLINE`, `STORE_CURRENCY`, and `STORE_LOCALE` for your store.
 6. Set `API_BASE_URL` and `DASHBOARD_URL` to the internal service addresses used by Streamlit and the storefront redirect.
@@ -394,14 +392,14 @@ The analytics view owns the business rules, so every tab uses the same numbers.
 | Refund history | Update an item's refund twice. | `trg_refund_change` keeps one row per item with the latest refund. |
 | Deletion history | Rerun the ETL. | Removed generated orders/items are archived before the refresh. |
 | Admin gate | Open the dashboard URL without signing in. | The admin login form is shown; analytics content is hidden. |
-| Bad admin login | Enter `system` with a wrong password on either login form. | Access is denied and an error message appears. |
-| Unified admin login | Enter `system` / `123456` on the storefront sign-in form. | The browser opens `DASHBOARD_URL` with a one-time code, the code is consumed, the address bar is cleared, and the dashboard loads with **Log out**. |
+| Bad admin login | Enter the configured admin username with a wrong password on either login form. | Access is denied and an error message appears. |
+| Unified admin login | Enter the configured admin credentials on the storefront sign-in form. | The browser opens `DASHBOARD_URL` with a one-time code, the code is consumed, the address bar is cleared, and the dashboard loads with **Log out**. |
 | One-time admin code | Reuse the `?code=` value from an already opened dashboard URL. | `/api/auth/exchange` returns `401`; the code cannot open a second session. |
-| Customer login | Sign in as `alice`, `bob`, or `charlie` with `123456`. | The same endpoint returns `role='customer'` and the storefront loads the catalog and order history. |
+| Customer login | Sign in with a registered customer account. | The same endpoint returns `role='customer'` and the storefront loads the catalog and order history. |
 | Create account | Open **Create account**, enter a new username, full name, and strong password, then submit. | A `customers` row and hashed `app_users` row are created, and the user is signed in automatically. |
 | Duplicate account | Register the same username with different capitalization. | The API returns `409`; the lowercase unique index prevents a duplicate. |
 | Weak password | Try to register with `abcdefgh` or mismatched confirmation. | The API returns `422` with a clear validation message. |
-| Username normalization | Sign in as `  ALICE  ` with the demo password. | The username is trimmed/lowercased and login succeeds. |
+| Username normalization | Sign in with a registered username using mixed case and surrounding spaces. | The username is trimmed/lowercased and login succeeds. |
 | Branding config | Change `STORE_NAME`, `STORE_CURRENCY`, and `STORE_LOCALE`, then reload the storefront. | `/api/config` returns the new values and the login screen/catalog use them. |
 | Auth rate limit | Send more than 12 auth requests from one IP within 60 seconds. | Further attempts return `429` until the window clears. |
 | Production guard | Start with `APP_ENV=production`, the default secret, or the default admin password. | Startup fails with an explicit configuration error. |
