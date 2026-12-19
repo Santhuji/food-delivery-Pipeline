@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS app_users (
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Admin accounts are app users too, but they do not own customer orders.
+ALTER TABLE app_users ALTER COLUMN customer_id DROP NOT NULL;
+
 CREATE TABLE IF NOT EXISTS price_history (
     price_id INTEGER PRIMARY KEY,
     customer_id INTEGER NOT NULL REFERENCES customers(customer_id),

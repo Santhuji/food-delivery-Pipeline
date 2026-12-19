@@ -22,10 +22,12 @@ This project implements a local ETL pipeline that processes food delivery datase
 - **Key Insights:** FR-01 top brand, FR-02 best seller, and FR-03 top-five products with trends.
 - **Top-Five Trends:** Product and customer trends are available for a selected year.
 - **Account-Based Storefront:** Customers can sign in or create an account from the same login screen.
+- **Category-First Browsing:** The static storefront opens with image category tiles (including separate **Snacks** and **Staples** tiles), then lists only the chosen category's products.
+- **Preferred Weight Selection:** Each product groups its `500 g`, `1 kg`, and `2 kg` variants under one card with a weight selector; **Add** uses the chosen variant.
 - **Self-Registration:** New accounts create a `customers` row and an `app_users` row, then sign in automatically.
 - **React and No-Build UI:** React source is provided; FastAPI serves a polished static storefront when no build exists.
 - **Branding Configuration:** Store name, tagline, currency, and locale come from environment variables and `/api/config`.
-- **Admin Gate:** The analytics dashboard is protected by `system` / `123456` in local development.
+- **Unified Role-Based Login:** One sign-in form authenticates customers and admins from `app_users`; customers enter the storefront and admins are handed to the analytics dashboard through a one-time code.
 - **Production Guards:** Production startup rejects default secrets and default admin passwords, and disables demo-user seeding.
 - **Basic Hardening:** PBKDF2 password hashes, normalized usernames, password strength rules, generic login errors, per-IP auth rate limiting, security headers, and serialized write locks.
 - **Web-Order Preservation:** ETL refreshes generated orders only; web-created orders remain in the database and analytics view.
@@ -87,11 +89,14 @@ food-delivery-analytics/
 |
 ├── backend/
 │   ├── __init__.py           # Web backend package
-│   ├── auth.py               # Hashing, tokens, normalization, validation
+│   ├── admin_codes.py        # Single-use admin handoff codes
+│   ├── auth.py               # Hashing, role-aware tokens, validation
 │   ├── main.py               # FastAPI endpoints and storefront hosting
 │   ├── orders.py             # Order total helpers
 │   ├── schemas.py            # Request/response models
-│   └── static/index.html     # No-build account-based storefront
+│   └── static/
+│       ├── index.html        # No-build account-based storefront
+│       └── media/categories/ # Category tile images (SVG, replaceable)
 |
 ├── dashboard/
 │   ├── app.py                # Small Streamlit entry point
@@ -196,18 +201,20 @@ APP_SECRET_KEY=replace-with-a-long-random-secret
 ADMIN_USERNAME=system
 ADMIN_PASSWORD=123456
 SEED_DEMO_USERS=true
+API_BASE_URL=http://127.0.0.1:8000
+DASHBOARD_URL=http://127.0.0.1:8501
 
 STORE_NAME=Fresh Basket
 STORE_TAGLINE=Fresh food, delivered to your door.
 STORE_CURRENCY=INR
 STORE_LOCALE=en-IN
 
-FRONTEND_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+FRONTEND_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,http://127.0.0.1:8000,http://127.0.0.1:8501
 VITE_API_URL=http://127.0.0.1:8000
-VITE_DASHBOARD_URL=http://localhost:8501
+VITE_DASHBOARD_URL=http://127.0.0.1:8501
 ```
 
-Replace the example database username and password with your local PostgreSQL credentials. `APP_SECRET_KEY` signs ordering API tokens. `ADMIN_USERNAME` and `ADMIN_PASSWORD` control the Streamlit dashboard gate. `SEED_DEMO_USERS` controls whether the three demo accounts are inserted/refreshed. Store branding is exposed through `/api/config`, so the same backend can be reused by any storefront.
+Replace the example database username and password with your local PostgreSQL credentials. `APP_SECRET_KEY` signs role-aware ordering API tokens. `ADMIN_USERNAME` and `ADMIN_PASSWORD` seed the admin row in `app_users`; the same credentials work on both apps. `API_BASE_URL` is where Streamlit verifies login codes, and `DASHBOARD_URL` is where the storefront sends admins. `SEED_DEMO_USERS` controls whether the three demo accounts are inserted/refreshed. Store branding and the dashboard URL are exposed through `/api/config`, so the same backend can be reused by any storefront.
 
 **Security:** Never commit `.env` to GitHub. Keep it listed in `.gitignore` and share only the sanitized `.env.example`. Change the app secret and admin password for any non-local deployment.
 
@@ -247,7 +254,7 @@ DATA_END_DATE=2026-12-17 python -m src.generate_data
 python -m src.seed_users
 ```
 
-This inserts or refreshes three demo customer accounts with PBKDF2-hashed passwords. Each account is linked to a generated customer ID for analytics attribution. The command does nothing when `SEED_DEMO_USERS=false`, which is the production default.
+This inserts or refreshes the admin account (`ADMIN_USERNAME` / `ADMIN_PASSWORD`) and, when enabled, three demo customer accounts with PBKDF2-hashed passwords. The admin is a normal `app_users` row with `role='admin'` and no `customer_id`, so both apps authenticate against the same source. Demo customers are linked to generated customer IDs for analytics attribution; they are skipped when `SEED_DEMO_USERS=false`, which is the production default.
 
 Real customers do not need this command: the storefront's **Create account** form calls `POST /api/auth/register`, which creates their `customers` row, hashed `app_users` row, and session token in one database transaction.
 
@@ -257,9 +264,9 @@ Real customers do not need this command: the storefront's **Create account** for
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open <http://127.0.0.1:8000> for the storefront. The login screen has **Sign in** and **Create account** tabs; new accounts are signed in automatically. Interactive API documentation is at <http://127.0.0.1:8000/docs>, the health check is at <http://127.0.0.1:8000/api/health>, and public store branding is at <http://127.0.0.1:8000/api/config>.
+Open <http://127.0.0.1:8000> for the storefront. The login screen has **Sign in** and **Create account** tabs. Customer accounts enter the storefront; an admin account signs in through the same form and is redirected to the analytics dashboard with a short-lived one-time code. New customer accounts are signed in automatically. After sign-in, the static storefront shows category tiles first. Click a category such as **Snacks** or **Staples** to see its products, choose a preferred weight from each product card, and add that exact variant to the cart. Cart, checkout, and order history work as before. Interactive API documentation is at <http://127.0.0.1:8000/docs>, the health check is at <http://127.0.0.1:8000/api/health>, and public config (including the dashboard URL) is at <http://127.0.0.1:8000/api/config>.
 
-If `frontend/dist` does not exist, FastAPI serves the no-build static storefront from `backend/static/index.html`. If a React build exists, FastAPI serves its pages and assets.
+If `frontend/dist` does not exist, FastAPI serves the no-build static storefront from `backend/static/index.html` and category images from `backend/static/media/categories/`. If a React build exists, FastAPI serves its pages and assets; the category endpoint is still available at `/api/categories` for any frontend that uses it.
 
 ### 9. Run the React frontend (optional)
 
@@ -288,41 +295,43 @@ From the project root:
 python run.py
 ```
 
-Streamlit will provide a local URL, typically:
+`run.py` binds Streamlit to `127.0.0.1:8501` by default, matching `DASHBOARD_URL`:
 
 ```text
-http://localhost:8501
+http://127.0.0.1:8501
 ```
 
-Sign in with `system` / `123456` in local development, or with `ADMIN_USERNAME` / `ADMIN_PASSWORD` from `.env`. A **Log out** button appears in the sidebar after sign-in. `APP_ENV=production` refuses to start if the admin password is still `123456`.
+Sign in from the storefront with an admin account (`system` / `123456` in local development) to be handed straight to the dashboard. The dashboard also has a fallback form that uses the same backend login endpoint. A **Log out** button appears in the sidebar after sign-in. `APP_ENV=production` refuses to start if the admin password is still `123456`.
 
 ## Credentials
 
-| App | Username | Password | Purpose |
+| Login | Username | Password | Result |
 |---|---|---|---|
-| Streamlit dashboard | `system` | `123456` | Admin analytics access |
-| Ordering frontend | `alice` | `123456` | Demo customer ordering |
-| Ordering frontend | `bob` | `123456` | Demo customer ordering |
-| Ordering frontend | `charlie` | `123456` | Demo customer ordering |
+| Shared storefront login | `system` | `123456` | Admin is redirected to analytics |
+| Shared storefront login | `alice` | `123456` | Customer enters the storefront |
+| Shared storefront login | `bob` | `123456` | Customer enters the storefront |
+| Shared storefront login | `charlie` | `123456` | Customer enters the storefront |
 
 Customers can also create their own account from the storefront login page. A new username must be 3-50 characters (`A-Z`, `0-9`, `_`, `.`, `-`), and the password must be 8-100 characters with at least one letter and one number. Usernames are normalized to lowercase, so `Store.Owner` and `store.owner` are the same account.
 
-Customer passwords are stored as PBKDF2-SHA256 hashes with random salts in `app_users`; plaintext passwords are never logged or stored. Login errors are deliberately generic. The admin gate is a local Streamlit session check and can be overridden with `ADMIN_USERNAME` / `ADMIN_PASSWORD`.
+All account passwords are stored as PBKDF2-SHA256 hashes with random salts in `app_users`; plaintext passwords are never logged or stored. Login errors are deliberately generic. The login response carries a signed role claim, and the admin handoff uses a one-time code that expires after 90 seconds and cannot be reused. Streamlit exchanges that code through the backend before granting a session; no bearer token is placed in the URL.
 
 ## Ordering API Endpoints
 
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/api/health` | Service health check |
-| `GET` | `/api/config` | Public store name, tagline, currency, locale, and demo flag |
-| `POST` | `/api/auth/login` | Exchange username/password for a bearer token |
+| `GET` | `/api/config` | Public store name, tagline, currency, locale, demo flag, and dashboard URL |
+| `GET` | `/api/categories` | Category tiles with product counts and image metadata |
+| `POST` | `/api/auth/login` | Authenticate customer or admin; admins receive `dashboard_url` and `exchange_code` |
+| `POST` | `/api/auth/exchange` | Redeem a one-time admin code for a verified dashboard session |
 | `POST` | `/api/auth/register` | Create an account, linked customer, and session token |
 | `GET` | `/api/me` | Return the signed-in customer profile |
 | `GET` | `/api/catalog` | List purchasable product variants and prices |
 | `POST` | `/api/orders` | Save a new order with status `placed` |
 | `GET` | `/api/orders` | List the signed-in customer's orders |
 
-Protected endpoints require `Authorization: Bearer <token>`. Registration returns the same token shape as login and a `201` status. Duplicate usernames return `409`; validation failures return `422`; auth attempts are rate limited per client IP. New orders insert into `orders`, `order_items`, and `order_status_history` with `order_source = 'web'` under an advisory transaction lock.
+Protected endpoints require `Authorization: Bearer <token>` with the `customer` role. Registration returns the same token shape as login and a `201` status. Login responses include `role`, and admin responses include a `dashboard_url` plus a single-use `exchange_code`. Duplicate usernames return `409`; validation failures return `422`; auth attempts are rate limited per client IP. New orders insert into `orders`, `order_items`, and `order_status_history` with `order_source = 'web'` under an advisory transaction lock.
 
 ## Production and Open-Source Usage
 
@@ -333,11 +342,12 @@ The defaults are intentionally convenient for a local demo. Before exposing the 
 3. Set a unique `ADMIN_USERNAME` and strong `ADMIN_PASSWORD`. Production startup refuses the default `123456` admin password.
 4. Leave `SEED_DEMO_USERS=false` so public users cannot sign in with demo credentials.
 5. Set `STORE_NAME`, `STORE_TAGLINE`, `STORE_CURRENCY`, and `STORE_LOCALE` for your store.
-6. Restrict `FRONTEND_ORIGINS` to the exact domains that host your React build.
-7. Run the backend behind HTTPS and a reverse proxy, and keep PostgreSQL on a private network.
-8. Build the React app with `npm run build`, or intentionally use the static fallback.
-9. Replace the in-memory per-IP auth rate limit with a shared Redis/proxy rate limit if you run multiple backend replicas.
-10. Add database backups, monitoring, and a password-reset flow for a full public deployment.
+6. Set `API_BASE_URL` and `DASHBOARD_URL` to the internal service addresses used by Streamlit and the storefront redirect.
+7. Restrict `FRONTEND_ORIGINS` to the exact domains that host your React build.
+8. Run the backend behind HTTPS and a reverse proxy, and keep PostgreSQL on a private network. For a single-domain deployment, prefer secure `HttpOnly` cookies over storing the bearer token in `localStorage`.
+9. Build the React app with `npm run build`, or intentionally use the static fallback.
+10. Replace the in-memory per-IP auth rate limit and admin-code store with shared Redis-backed versions if you run multiple replicas.
+11. Add database backups, monitoring, and a password-reset flow for a full public deployment.
 
 The MIT `LICENSE` allows other stores to clone, customize, and run the project. All business-facing configuration is environment-driven, and analytics/ordering share one schema, so a store only needs one PostgreSQL database.
 
@@ -384,9 +394,10 @@ The analytics view owns the business rules, so every tab uses the same numbers.
 | Refund history | Update an item's refund twice. | `trg_refund_change` keeps one row per item with the latest refund. |
 | Deletion history | Rerun the ETL. | Removed generated orders/items are archived before the refresh. |
 | Admin gate | Open the dashboard URL without signing in. | The admin login form is shown; analytics content is hidden. |
-| Bad admin login | Enter `system` with a wrong password. | Access is denied and an error message appears. |
-| Admin login | Enter `system` / `123456`. | The dashboard loads and a sidebar **Log out** button appears. |
-| Customer login | Sign in as `alice`, `bob`, or `charlie` with `123456`. | The storefront loads the catalog and the user's order history. |
+| Bad admin login | Enter `system` with a wrong password on either login form. | Access is denied and an error message appears. |
+| Unified admin login | Enter `system` / `123456` on the storefront sign-in form. | The browser opens `DASHBOARD_URL` with a one-time code, the code is consumed, the address bar is cleared, and the dashboard loads with **Log out**. |
+| One-time admin code | Reuse the `?code=` value from an already opened dashboard URL. | `/api/auth/exchange` returns `401`; the code cannot open a second session. |
+| Customer login | Sign in as `alice`, `bob`, or `charlie` with `123456`. | The same endpoint returns `role='customer'` and the storefront loads the catalog and order history. |
 | Create account | Open **Create account**, enter a new username, full name, and strong password, then submit. | A `customers` row and hashed `app_users` row are created, and the user is signed in automatically. |
 | Duplicate account | Register the same username with different capitalization. | The API returns `409`; the lowercase unique index prevents a duplicate. |
 | Weak password | Try to register with `abcdefgh` or mismatched confirmation. | The API returns `422` with a clear validation message. |
@@ -395,6 +406,8 @@ The analytics view owns the business rules, so every tab uses the same numbers.
 | Auth rate limit | Send more than 12 auth requests from one IP within 60 seconds. | Further attempts return `429` until the window clears. |
 | Production guard | Start with `APP_ENV=production`, the default secret, or the default admin password. | Startup fails with an explicit configuration error. |
 | Security headers | Inspect any API response headers. | `X-Content-Type-Options`, `X-Frame-Options`, and `Referrer-Policy` are present; API responses are `no-store`. |
+| Category browsing | Sign in, view the first catalog screen, then click **Snacks** and **Staples**. | Separate image tiles open separate product lists; all other catalog products are hidden until their tile is clicked. |
+| Preferred weight | Open any category card, change **Select weight** from `500 g` to `2 kg`, then click **Add**. | The cart contains the selected variant and its price; cart, checkout, and orders still work as before. |
 | Place order | Add a variant, enter a delivery area, and select **Place order**. | A confirmation with the new order number appears and the order shows in **Orders**. |
 | Saved order | Inspect `orders`, `order_items`, and `order_status_history` after checkout. | Rows exist with `order_source = 'web'` and status `placed`. |
 | Safe ETL refresh | Place a web order, then rerun `python -m src.pipeline`. | The web order survives; generated orders are archived and refreshed. |

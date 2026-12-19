@@ -17,7 +17,13 @@ import os
 import numpy as np
 import pandas as pd
 
-from src.config import DEFAULT_ORDER_SOURCE, FILES, RAW_DIR, TABLE_COLUMNS
+from src.config import (
+    CATEGORIES,
+    DEFAULT_ORDER_SOURCE,
+    FILES,
+    RAW_DIR,
+    TABLE_COLUMNS,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -53,17 +59,6 @@ BRANDS = (
     "NatureChoice",
     "QuickMart",
     "GoldenHarvest",
-)
-CATEGORIES = (
-    "Fruits",
-    "Vegetables",
-    "Pulses",
-    "Beverages",
-    "Snacks",
-    "Dairy",
-    "Bakery",
-    "Staples",
-    "Personal Care",
 )
 DELIVERY_AREAS = (
     "Indiranagar",

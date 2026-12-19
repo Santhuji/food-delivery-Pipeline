@@ -8,6 +8,7 @@ to be repeated in several modules.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Final
 
@@ -27,6 +28,13 @@ AUTH_RATE_LIMIT: Final = 12
 AUTH_RATE_WINDOW_SECONDS: Final = 60
 WEB_WRITE_LOCK_NAME: Final = "food-delivery-web-writes"
 
+API_BASE_URL: Final = os.getenv("API_BASE_URL", "http://127.0.0.1:8000").rstrip(
+    "/"
+)
+DASHBOARD_URL: Final = os.getenv(
+    "DASHBOARD_URL", "http://127.0.0.1:8501"
+).rstrip("/")
+
 STORE_NAME: Final = os.getenv("STORE_NAME", "Fresh Basket")
 STORE_TAGLINE: Final = os.getenv(
     "STORE_TAGLINE", "Fresh food, delivered to your door."
@@ -34,8 +42,86 @@ STORE_TAGLINE: Final = os.getenv(
 STORE_CURRENCY: Final = os.getenv("STORE_CURRENCY", "INR")
 STORE_LOCALE: Final = os.getenv("STORE_LOCALE", "en-IN")
 
+CATEGORIES: Final = (
+    "Fruits",
+    "Vegetables",
+    "Pulses",
+    "Beverages",
+    "Snacks",
+    "Dairy",
+    "Bakery",
+    "Staples",
+    "Personal Care",
+)
+CATEGORY_META: Final[dict[str, dict[str, str]]] = {
+    "Fruits": {
+        "slug": "fruits",
+        "icon": "🍎",
+        "image": "/media/categories/fruits.svg",
+        "tint": "#e8f6e9",
+    },
+    "Vegetables": {
+        "slug": "vegetables",
+        "icon": "🥬",
+        "image": "/media/categories/vegetables.svg",
+        "tint": "#e6f5ec",
+    },
+    "Pulses": {
+        "slug": "pulses",
+        "icon": "🫘",
+        "image": "/media/categories/pulses.svg",
+        "tint": "#f7f0df",
+    },
+    "Beverages": {
+        "slug": "beverages",
+        "icon": "🧃",
+        "image": "/media/categories/beverages.svg",
+        "tint": "#e8f4fa",
+    },
+    "Snacks": {
+        "slug": "snacks",
+        "icon": "🍿",
+        "image": "/media/categories/snacks.svg",
+        "tint": "#fff3dd",
+    },
+    "Dairy": {
+        "slug": "dairy",
+        "icon": "🥛",
+        "image": "/media/categories/dairy.svg",
+        "tint": "#eaf2fb",
+    },
+    "Bakery": {
+        "slug": "bakery",
+        "icon": "🍞",
+        "image": "/media/categories/bakery.svg",
+        "tint": "#fbf0df",
+    },
+    "Staples": {
+        "slug": "staples",
+        "icon": "🌾",
+        "image": "/media/categories/staples.svg",
+        "tint": "#f8f1dc",
+    },
+    "Personal Care": {
+        "slug": "personal-care",
+        "icon": "🧴",
+        "image": "/media/categories/personal-care.svg",
+        "tint": "#f2ecfa",
+    },
+}
+
+
+def category_slug(name: str) -> str:
+    """Return a URL-safe slug for a product category name."""
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "category"
+
+
 ADMIN_USERNAME: Final = os.getenv("ADMIN_USERNAME", "system")
 ADMIN_PASSWORD: Final = os.getenv("ADMIN_PASSWORD", "123456")
+if APP_ENV == "production" and ADMIN_PASSWORD == "123456":
+    raise RuntimeError(
+        "ADMIN_PASSWORD must be set explicitly when APP_ENV=production."
+    )
 SEED_DEMO_USERS: Final = os.getenv(
     "SEED_DEMO_USERS", str(APP_ENV != "production")
 ).lower() in {"1", "true", "yes"}

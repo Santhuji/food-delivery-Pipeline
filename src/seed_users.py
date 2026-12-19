@@ -1,4 +1,4 @@
-"""Seed demo accounts for the React ordering frontend.
+"""Seed the admin and demo accounts used by the ordering apps.
 
 Run from the project root after the schema and generated customers exist::
 
@@ -10,8 +10,11 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-from backend.auth import hash_password
+from backend.auth import hash_password, normalize_username
 from src.config import (
+    ADMIN_PASSWORD,
+    ADMIN_USERNAME,
+    APP_USER_ROLE_ADMIN,
     APP_USER_ROLE_CUSTOMER,
     APP_USER_UPSERT,
     SEED_DEMO_USERS,
@@ -27,7 +30,26 @@ DEMO_USERS = (
 )
 
 
-def seed_users() -> None:
+def seed_admin_user() -> None:
+    """Seed the admin account into the same table used by customer login."""
+    username = normalize_username(ADMIN_USERNAME)
+    with get_cursor() as cur:
+        cur.execute(
+            APP_USER_UPSERT,
+            (
+                username,
+                "System Admin",
+                hash_password(ADMIN_PASSWORD),
+                None,
+                APP_USER_ROLE_ADMIN,
+                True,
+                datetime.now(),
+            ),
+        )
+    LOGGER.info("Seeded admin user %s", username)
+
+
+def seed_demo_users() -> None:
     """Insert or refresh the demo customer accounts when enabled."""
     if not SEED_DEMO_USERS:
         LOGGER.info("Demo user seeding is disabled")
@@ -65,8 +87,14 @@ def seed_users() -> None:
     LOGGER.info("Seeded %s ordering users", len(rows))
 
 
+def seed_users() -> None:
+    """Seed the shared admin account plus optional demo customers."""
+    seed_admin_user()
+    seed_demo_users()
+
+
 def main() -> None:
-    """Configure logging and seed the demo accounts."""
+    """Configure logging and seed the accounts."""
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     seed_users()
 

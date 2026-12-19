@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.staticfiles import StaticFiles
 
+from backend.admin_codes import ADMIN_CODES
 from backend.auth import (
     create_token,
     hash_password,
@@ -25,7 +26,10 @@ from backend.auth import (
 )
 from backend.orders import line_total
 from backend.schemas import (
+    AuthUserOut,
     CatalogItemOut,
+    CategoryOut,
+    CodeExchangeIn,
     LoginRequest,
     OrderCreateIn,
     OrderOut,
@@ -36,9 +40,13 @@ from backend.schemas import (
 )
 from src.config import (
     APP_USER_INSERT,
+    APP_USER_ROLE_ADMIN,
     APP_USER_ROLE_CUSTOMER,
     AUTH_RATE_LIMIT,
     AUTH_RATE_WINDOW_SECONDS,
+    CATEGORIES,
+    CATEGORY_META,
+    DASHBOARD_URL,
     INSERT_QUERIES,
     SEED_DEMO_USERS,
     STORE_CURRENCY,
@@ -48,6 +56,7 @@ from src.config import (
     TABLE_COLUMNS,
     WEB_ORDER_SOURCE,
     WEB_WRITE_LOCK_NAME,
+    category_slug,
 )
 from src.database import get_cursor
 
@@ -55,6 +64,7 @@ LOGGER = logging.getLogger(__name__)
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIST = BASE_DIR / "frontend" / "dist"
 STATIC_FRONTEND = Path(__file__).resolve().parent / "static"
+MEDIA_FRONTEND = STATIC_FRONTEND / "media"
 
 app = FastAPI(title="Food Delivery Ordering API")
 app.add_middleware(
@@ -66,6 +76,13 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+if MEDIA_FRONTEND.exists():
+    app.mount(
+        "/media",
+        StaticFiles(directory=MEDIA_FRONTEND),
+        name="media",
+    )
 
 _AUTH_ATTEMPTS: dict[str, deque[float]] = defaultdict(deque)
 _AUTH_LOCK = Lock()
@@ -133,16 +150,16 @@ def current_user(
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise HTTPException(status_code=401, detail="Bearer token required")
 
-    user_id = verify_token(credentials.credentials)
-    if user_id is None:
+    claims = verify_token(credentials.credentials)
+    if claims is None or claims.role != APP_USER_ROLE_CUSTOMER:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
     with get_cursor() as cur:
         cur.execute(
-            "SELECT user_id, username, full_name, customer_id "
+            "SELECT user_id, username, full_name, customer_id, role "
             "FROM app_users "
             "WHERE user_id = %s AND role = %s AND is_active = TRUE",
-            (user_id, APP_USER_ROLE_CUSTOMER),
+            (claims.user_id, APP_USER_ROLE_CUSTOMER),
         )
         row = cur.fetchone()
 
@@ -150,7 +167,7 @@ def current_user(
         raise HTTPException(status_code=401, detail="Unknown user account")
     return dict(
         zip(
-            ("user_id", "username", "full_name", "customer_id"),
+            ("user_id", "username", "full_name", "customer_id", "role"),
             row,
             strict=True,
         )
@@ -172,33 +189,128 @@ def public_config() -> PublicConfigOut:
         currency=STORE_CURRENCY,
         locale=STORE_LOCALE,
         demo_users_enabled=SEED_DEMO_USERS,
+        dashboard_url=DASHBOARD_URL,
+    )
+
+
+@app.get("/api/categories", response_model=list[CategoryOut])
+def categories() -> list[CategoryOut]:
+    """Return category tiles with product counts and image metadata."""
+    with get_cursor() as cur:
+        cur.execute(
+            "SELECT p.product_type, COUNT(DISTINCT p.product_id) "
+            "FROM products p "
+            "JOIN product_variants pv ON pv.product_id = p.product_id "
+            "GROUP BY p.product_type"
+        )
+        rows = cur.fetchall()
+
+    order = {name: index for index, name in enumerate(CATEGORIES)}
+    result = []
+    for name, count in rows:
+        meta = CATEGORY_META.get(
+            name,
+            {
+                "slug": category_slug(name),
+                "icon": "🛒",
+                "image": "/media/categories/default.svg",
+                "tint": "#eef2ed",
+            },
+        )
+        result.append(
+            CategoryOut(
+                name=name,
+                slug=meta["slug"],
+                icon=meta["icon"],
+                image=meta["image"],
+                tint=meta["tint"],
+                product_count=int(count),
+            )
+        )
+
+    return sorted(
+        result,
+        key=lambda category: (
+            order.get(category.name, len(order)),
+            category.name,
+        ),
     )
 
 
 @app.post("/api/auth/login", response_model=TokenOut)
 def login(request: Request, payload: LoginRequest) -> TokenOut:
-    """Authenticate a customer and return a bearer token."""
+    """Authenticate a customer or admin and return a role-aware session."""
     _check_auth_rate_limit(request)
 
     with get_cursor() as cur:
         cur.execute(
-            "SELECT user_id, username, full_name, customer_id, "
+            "SELECT user_id, username, full_name, customer_id, role, "
             "password_hash FROM app_users "
-            "WHERE username = %s AND role = %s AND is_active = TRUE",
-            (payload.username, APP_USER_ROLE_CUSTOMER),
+            "WHERE username = %s AND is_active = TRUE",
+            (payload.username,),
         )
         row = cur.fetchone()
 
-    if row is None or not verify_password(payload.password, row[4]):
+    if row is None or row[4] not in {
+        APP_USER_ROLE_CUSTOMER,
+        APP_USER_ROLE_ADMIN,
+    }:
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    if not verify_password(payload.password, row[5]):
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
-    user = UserOut(
+    role = str(row[4])
+    user = AuthUserOut(
         user_id=row[0],
         username=row[1],
         full_name=row[2],
         customer_id=row[3],
+        role=role,
     )
-    return TokenOut(access_token=create_token(user.user_id), user=user)
+    is_admin = role == APP_USER_ROLE_ADMIN
+    return TokenOut(
+        access_token=create_token(user.user_id, role),
+        role=role,
+        dashboard_url=DASHBOARD_URL if is_admin else None,
+        exchange_code=(
+            ADMIN_CODES.create(user.user_id, role) if is_admin else None
+        ),
+        user=user,
+    )
+
+
+@app.post("/api/auth/exchange", response_model=TokenOut)
+def exchange_admin_code(request: Request, payload: CodeExchangeIn) -> TokenOut:
+    """Exchange a one-time admin code for a verified dashboard session."""
+    _check_auth_rate_limit(request)
+    redeemed = ADMIN_CODES.consume(payload.code)
+    if redeemed is None or redeemed.role != APP_USER_ROLE_ADMIN:
+        raise HTTPException(status_code=401, detail="Invalid or expired code")
+
+    with get_cursor() as cur:
+        cur.execute(
+            "SELECT user_id, username, full_name, customer_id, role "
+            "FROM app_users "
+            "WHERE user_id = %s AND role = %s AND is_active = TRUE",
+            (redeemed.user_id, APP_USER_ROLE_ADMIN),
+        )
+        row = cur.fetchone()
+
+    if row is None:
+        raise HTTPException(status_code=401, detail="Invalid or expired code")
+
+    user = AuthUserOut(
+        user_id=row[0],
+        username=row[1],
+        full_name=row[2],
+        customer_id=row[3],
+        role=row[4],
+    )
+    return TokenOut(
+        access_token=create_token(user.user_id, APP_USER_ROLE_ADMIN),
+        role=APP_USER_ROLE_ADMIN,
+        user=user,
+    )
 
 
 @app.post("/api/auth/register", response_model=TokenOut, status_code=201)
@@ -239,14 +351,19 @@ def register(request: Request, payload: RegisterRequest) -> TokenOut:
         )
         row = cur.fetchone()
 
-    user = UserOut(
+    user = AuthUserOut(
         user_id=row[0],
         username=row[1],
         full_name=row[2],
         customer_id=row[3],
+        role=APP_USER_ROLE_CUSTOMER,
     )
     LOGGER.info("Registered app user %s", user.username)
-    return TokenOut(access_token=create_token(user.user_id), user=user)
+    return TokenOut(
+        access_token=create_token(user.user_id, APP_USER_ROLE_CUSTOMER),
+        role=APP_USER_ROLE_CUSTOMER,
+        user=user,
+    )
 
 
 @app.get("/api/me", response_model=UserOut)

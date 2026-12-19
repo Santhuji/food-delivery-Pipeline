@@ -51,17 +51,31 @@ class RegisterRequest(BaseModel):
         return self
 
 
-class UserOut(BaseModel):
+class AuthUserOut(BaseModel):
+    """Authenticated account payload shared by customers and admins."""
+
     user_id: int
     username: str
     full_name: str
-    customer_id: int
+    customer_id: int | None = None
+    role: str
+
+
+class UserOut(AuthUserOut):
+    """Backward-compatible name for the authenticated user payload."""
 
 
 class TokenOut(BaseModel):
     access_token: str
     token_type: str = "bearer"
-    user: UserOut
+    role: str = "customer"
+    dashboard_url: str | None = None
+    exchange_code: str | None = None
+    user: AuthUserOut
+
+
+class CodeExchangeIn(BaseModel):
+    code: str = Field(min_length=1, max_length=128)
 
 
 class PublicConfigOut(BaseModel):
@@ -70,6 +84,16 @@ class PublicConfigOut(BaseModel):
     currency: str
     locale: str
     demo_users_enabled: bool
+    dashboard_url: str
+
+
+class CategoryOut(BaseModel):
+    name: str
+    slug: str
+    icon: str
+    image: str
+    tint: str
+    product_count: int
 
 
 class CatalogItemOut(BaseModel):

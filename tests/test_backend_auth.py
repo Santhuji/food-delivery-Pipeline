@@ -21,8 +21,16 @@ def test_password_hash_round_trip() -> None:
 
 def test_token_round_trip() -> None:
     token = create_token(42)
-    assert verify_token(token) == 42
+    payload = verify_token(token)
+    assert payload is not None
+    assert (payload.user_id, payload.role) == (42, "customer")
     assert verify_token(token + "tampered") is None
+
+
+def test_token_preserves_admin_role() -> None:
+    payload = verify_token(create_token(7, "admin"))
+    assert payload is not None
+    assert payload.role == "admin"
 
 
 def test_username_is_normalized() -> None:

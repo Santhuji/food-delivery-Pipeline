@@ -9,7 +9,10 @@ from streamlit.web import cli as stcli
 
 def main() -> None:
     """Run ``streamlit run dashboard/app.py`` with any extra CLI arguments."""
-    sys.argv = ["streamlit", "run", "dashboard/app.py", *sys.argv[1:]]
+    args = sys.argv[1:]
+    if not any(arg.startswith("--server.address") for arg in args):
+        args = ["--server.address", "127.0.0.1", *args]
+    sys.argv = ["streamlit", "run", "dashboard/app.py", *args]
     raise SystemExit(stcli.main())
 
 

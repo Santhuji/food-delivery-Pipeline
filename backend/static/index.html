@@ -48,6 +48,22 @@
     .tag{padding:4px 8px;border-radius:8px;background:#f1f4ef;font-size:11px;font-weight:700}
     ul{list-style:none;padding:0;margin:12px 0;display:grid;gap:8px}
     li{display:flex;justify-content:space-between;gap:16px}
+    .category-hero{display:flex;align-items:end;justify-content:space-between;gap:16px;margin:20px 0}
+    .category-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:16px}
+    .category-card{display:grid;gap:9px;padding:14px;text-align:left;color:inherit;background:#fff;border:1px solid #dfe6dd;border-radius:18px;box-shadow:0 8px 24px rgba(23,34,28,.05)}
+    .category-card:hover{border-color:#1b7f4b;transform:translateY(-2px)}
+    .category-art{position:relative;display:grid;place-items:center;height:110px;border-radius:14px;background:var(--tint,#eef2ed);overflow:hidden}
+    .category-art img{position:relative;z-index:1;width:100%;height:100%;object-fit:cover}
+    .category-fallback{position:absolute;font-size:48px;z-index:0}
+    .category-title{font-weight:700;font-size:16px}
+    .category-count{font-size:12px;color:#8a968e}
+    .product-card{display:grid;gap:10px}
+    .product-visual{display:grid;place-items:center;height:110px;border-radius:14px;background:var(--tint,#eef2ed);font-size:50px}
+    .weight-label{font-size:11px;font-weight:800;letter-spacing:.08em;color:#607066;text-transform:uppercase}
+    select{width:100%;padding:10px 12px;border:1px solid #cfd8d0;border-radius:10px;background:#fff;color:#17221c}
+    .weight-select{border-color:#8cc9a4;background:#f7fcf8;font-weight:600}
+    .price-row{display:flex;align-items:end;justify-content:space-between;gap:12px}
+    .back-button{background:transparent;color:#1b7f4b;padding:4px 0;margin-bottom:8px}
     @media(max-width:900px){.auth-page{grid-template-columns:1fr}.auth-showcase{padding:36px}}
     @media(max-width:760px){.topbar{flex-direction:column;align-items:start}.layout{grid-template-columns:1fr}}
   </style>
@@ -72,7 +88,8 @@
         <span id="authEyebrow" class="eyebrow">Welcome back</span>
         <h2 id="authTitle">Sign in to order</h2>
         <p id="authCaption" class="muted">
-          Use your account, or create one if you are new here.
+          Use your account, or create one if you are new here. Admin accounts
+          open the analytics dashboard automatically.
         </p>
 
         <div class="auth-tabs" role="tablist">
@@ -128,7 +145,7 @@
         <button id="tabCatalog" type="button" class="active">Catalog</button>
         <button id="tabCart" type="button">Cart</button>
         <button id="tabOrders" type="button">Orders</button>
-        <a href="http://localhost:8501" target="_blank" rel="noreferrer">Analytics</a>
+        <a id="analyticsLink" href="http://127.0.0.1:8501" target="_blank" rel="noreferrer">Analytics</a>
         <button id="logoutBtn" type="button">Sign out</button>
       </nav>
     </header>
@@ -148,11 +165,13 @@ const DEFAULTS = {
   currency: "INR",
   locale: "en-IN",
   demo_users_enabled: true,
+  dashboard_url: "http://127.0.0.1:8501",
 };
 const state = {
   token: localStorage.getItem("food_token") || "",
   config: {...DEFAULTS},
-  user: null, catalog: [], orders: [], cart: [], tab: "catalog",
+  user: null, catalog: [], categories: [], orders: [], cart: [],
+  tab: "catalog", activeCategory: null, selectedWeights: {},
   deliveryArea: "", confirmation: "", authMode: "login",
 };
 const $ = id => document.getElementById(id);
@@ -181,6 +200,7 @@ function applyConfig(config) {
   $("brandTagline").textContent = state.config.tagline;
   $("appBrand").textContent = state.config.store_name;
   $("demoBtn").hidden = !state.config.demo_users_enabled;
+  $("analyticsLink").href = state.config.dashboard_url;
   document.title = state.config.store_name;
 }
 
@@ -196,12 +216,14 @@ function setAuthMode(mode) {
   $("registerTab").classList.toggle("active", register);
   $("fullNameField").hidden = !register;
   $("confirmField").hidden = !register;
+  $("fullName").required = register;
+  $("confirmPassword").required = register;
   $("passwordHint").hidden = !register;
   $("authEyebrow").textContent = register ? "Create your account" : "Welcome back";
   $("authTitle").textContent = register ? "Start ordering in seconds" : "Sign in to order";
   $("authCaption").textContent = register
     ? "Make an account to browse the catalog and place orders."
-    : "Use your account, or create one if you are new here.";
+    : "Use your account, or create one if you are new here. Admin accounts open analytics automatically.";
   $("authSubmit").textContent = register ? "Create account" : "Sign in";
   $("password").autocomplete = register ? "new-password" : "current-password";
   $("authError").textContent = "";
@@ -223,31 +245,138 @@ function setMessage(text, tone) {
   $("appMessage").className = text ? tone : "";
 }
 
+function deriveCategories(items) {
+  return [...new Set(items.map(item => item.product_type))].map(name => ({
+    name,
+    slug: name.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "category",
+    icon: "🛒",
+    image: "/media/categories/default.svg",
+    tint: "#eef2ed",
+    product_count: new Set(
+      items.filter(item => item.product_type === name)
+        .map(item => item.product_id)
+    ).size,
+  }));
+}
+
+function categoryByName(name) {
+  return state.categories.find(category => category.name === name);
+}
+
+function variantsFor(productId) {
+  return state.catalog
+    .filter(item => item.product_id === productId)
+    .sort((a, b) => a.quantity_grams - b.quantity_grams);
+}
+
+function selectedVariant(product) {
+  const variants = variantsFor(product.product_id);
+  if (!variants.length) return null;
+  return variants.find(
+    item => item.variant_id === state.selectedWeights[product.product_id]
+  ) || variants[0];
+}
+
+function groupedProducts(categoryName) {
+  const grouped = new Map();
+  for (const item of state.catalog) {
+    if (item.product_type !== categoryName) continue;
+    if (!grouped.has(item.product_id)) {
+      grouped.set(item.product_id, {
+        product_id: item.product_id,
+        product_name: item.product_name,
+        brand: item.brand,
+        product_type: item.product_type,
+      });
+    }
+  }
+  return [...grouped.values()];
+}
+
+function renderCatalog() {
+  if (!state.activeCategory) {
+    $("catalogView").innerHTML = `
+      <div class="category-hero">
+        <div><span class="eyebrow">Browse</span>
+          <h2 style="margin:4px 0 0">Shop by category</h2></div>
+        <span class="small">${state.categories.length} categories · ${state.catalog.length} variants</span>
+      </div>
+      <div class="category-grid">${state.categories.map(category => `
+        <button type="button" class="category-card" data-category="${esc(category.name)}">
+          <span class="category-art" style="--tint:${esc(category.tint)}">
+            <span class="category-fallback">${esc(category.icon)}</span>
+            <img src="${esc(category.image)}" alt="${esc(category.name)} category" />
+          </span>
+          <span class="category-title">${esc(category.name)}</span>
+          <span class="category-count">${category.product_count} products</span>
+        </button>`).join("")}</div>`;
+    $("catalogView").querySelectorAll(".category-art img")
+      .forEach(img => { img.onerror = () => img.remove(); });
+    $("catalogView").querySelectorAll("[data-category]")
+      .forEach(button => button.onclick = () => {
+        state.activeCategory = button.dataset.category;
+        renderCatalog();
+      });
+    return;
+  }
+
+  const category = categoryByName(state.activeCategory);
+  const products = groupedProducts(state.activeCategory);
+  $("catalogView").innerHTML = `
+    <div class="category-hero">
+      <div>
+        <button id="backCategories" type="button" class="back-button">← All categories</button>
+        <span class="eyebrow">${esc(state.activeCategory)}</span>
+        <h2 style="margin:4px 0 0">${esc(state.activeCategory)} products</h2>
+      </div>
+      <span class="small">${products.length} products</span>
+    </div>
+    <div class="product-grid">${products.map(product => {
+      const chosen = selectedVariant(product);
+      const tint = category?.tint || "#eef2ed";
+      const icon = category?.icon || "🛒";
+      return `
+        <article class="item product-card">
+          <div class="product-visual" style="--tint:${esc(tint)}">${esc(icon)}</div>
+          <div class="row"><span class="tag">${esc(product.brand)}</span>
+            <span class="small">${esc(product.product_type)}</span></div>
+          <h3 style="margin:0">${esc(product.product_name)}</h3>
+          <label class="weight-label" for="weight-${product.product_id}">Select weight</label>
+          <select id="weight-${product.product_id}" class="weight-select"
+            data-weight="${product.product_id}">
+            ${variantsFor(product.product_id).map(variant => `
+              <option value="${variant.variant_id}" ${variant.variant_id === chosen?.variant_id ? "selected" : ""}>
+                ${esc(variant.variant_name)} · ${money(variant.unit_selling_price)}
+              </option>`).join("")}
+          </select>
+          <div class="price-row">
+            <div><strong>${money(chosen?.unit_selling_price || 0)}</strong>
+              <div class="small">${esc(chosen?.variant_name || "")}</div></div>
+            <button data-add="${chosen?.variant_id || ""}" ${chosen ? "" : "disabled"}>Add</button>
+          </div>
+        </article>`;
+    }).join("")}</div>`;
+  $("backCategories").onclick = () => {
+    state.activeCategory = null;
+    renderCatalog();
+  };
+  $("catalogView").querySelectorAll("[data-weight]").forEach(select => {
+    select.onchange = () => {
+      state.selectedWeights[Number(select.dataset.weight)] = Number(select.value);
+      renderCatalog();
+    };
+  });
+  $("catalogView").querySelectorAll("[data-add]")
+    .forEach(button => button.onclick = () => addToCart(Number(button.dataset.add)));
+}
+
 function render() {
   $("userName").textContent = state.user?.full_name || "";
   const notice = state.confirmation
     ? `<p class="success">${esc(state.confirmation)}</p>` : "";
 
-  $("catalogView").innerHTML = `
-    <div class="row" style="margin:20px 0">
-      <div><span class="eyebrow">Catalog</span>
-        <h2 style="margin:4px 0 0">Choose your products</h2></div>
-      <span class="small">${state.catalog.length} variants</span>
-    </div>
-    <div class="grid">${state.catalog.map(p => `
-      <article class="item">
-        <div class="row"><span class="tag">${esc(p.product_type)}</span>
-          <span class="small">${esc(p.brand)}</span></div>
-        <h3 style="margin:10px 0 4px">${esc(p.product_name)}</h3>
-        <p class="muted" style="margin:0">${esc(p.variant_name)}</p>
-        <div class="row" style="margin-top:14px">
-          <div><strong>${money(p.unit_selling_price)}</strong>
-            <div class="small">${esc(p.quantity_grams)} g pack</div></div>
-          <button data-add="${p.variant_id}">Add</button>
-        </div>
-      </article>`).join("")}</div>`;
-  $("catalogView").querySelectorAll("[data-add]")
-    .forEach(btn => btn.onclick = () => addToCart(Number(btn.dataset.add)));
+  renderCatalog();
 
   const total = state.cart.reduce(
     (sum, item) => sum + item.unit_selling_price * item.quantity, 0);
@@ -364,9 +493,17 @@ async function checkout() {
 }
 
 async function loadApp(successMessage="") {
-  state.user = await api("/api/me", {token: state.token});
-  state.catalog = await api("/api/catalog");
-  state.orders = await api("/api/orders", {token: state.token});
+  const [profile, items, history, categoryRows] = await Promise.all([
+    api("/api/me", {token: state.token}),
+    api("/api/catalog"),
+    api("/api/orders", {token: state.token}),
+    api("/api/categories").catch(() => []),
+  ]);
+  state.user = profile;
+  state.catalog = items;
+  state.categories = categoryRows.length
+    ? categoryRows : deriveCategories(items);
+  state.orders = history;
   show("app");
   setTab("catalog");
   setMessage(successMessage, successMessage ? "success" : "");
@@ -392,6 +529,17 @@ $("authForm").onsubmit = async event => {
             password: $("password").value,
           }},
     );
+    const isAdmin = result.role === "admin" || result.user?.role === "admin";
+    if (isAdmin) {
+      if (!result.exchange_code) {
+        throw new Error("Admin sign-in code was not returned.");
+      }
+      const dashboard = new URL(state.config.dashboard_url);
+      dashboard.searchParams.set("code", result.exchange_code);
+      $("authSubmit").textContent = "Opening analytics…";
+      window.location.assign(dashboard.toString());
+      return;
+    }
     state.token = result.access_token;
     localStorage.setItem("food_token", state.token);
     await loadApp(registerMode
@@ -422,6 +570,9 @@ $("logoutBtn").onclick = () => {
   state.token = "";
   state.user = null;
   state.cart = [];
+  state.categories = [];
+  state.activeCategory = null;
+  state.selectedWeights = {};
   state.confirmation = "";
   setMessage("", "");
   show("auth");
@@ -431,6 +582,7 @@ $("tabCatalog").onclick = () => setTab("catalog");
 $("tabCart").onclick = () => setTab("cart");
 $("tabOrders").onclick = () => setTab("orders");
 
+setAuthMode("login");
 api("/api/config").then(applyConfig).catch(() => {}).finally(() => {
   if (state.token) loadApp().catch(() => {
     localStorage.removeItem("food_token");

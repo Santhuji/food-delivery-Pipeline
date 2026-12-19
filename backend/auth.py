@@ -5,14 +5,17 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import os
 import string
 import time
+from dataclasses import dataclass
 from typing import Final
 
 from src.config import (
     APP_ENV,
     APP_SECRET_KEY,
+    APP_USER_ROLE_CUSTOMER,
     DEFAULT_APP_SECRET_KEY,
     PLACEHOLDER_APP_SECRET_KEY,
 )
@@ -31,6 +34,15 @@ PBKDF2_ITERATIONS: Final = 200_000
 MIN_PASSWORD_LENGTH: Final = 8
 MAX_PASSWORD_LENGTH: Final = 100
 _HASH_PREFIX: Final = "pbkdf2_sha256"
+
+
+@dataclass(frozen=True)
+class TokenPayload:
+    """Claims carried by a signed ordering/admin session token."""
+
+    user_id: int
+    role: str
+    expires_at: int
 
 
 def normalize_username(username: str) -> str:
@@ -85,18 +97,22 @@ def verify_password(password: str, stored: str) -> bool:
     return hmac.compare_digest(candidate, _b64decode(digest))
 
 
-def create_token(user_id: int) -> str:
-    """Create a short-lived token for one application user."""
+def create_token(user_id: int, role: str = APP_USER_ROLE_CUSTOMER) -> str:
+    """Create a short-lived signed token with a role claim."""
     expires_at = int(time.time()) + TOKEN_TTL_SECONDS
-    payload = f"{user_id}:{expires_at}"
+    payload = json.dumps(
+        {"uid": user_id, "role": role, "exp": expires_at},
+        separators=(",", ":"),
+        sort_keys=True,
+    )
     signature = hmac.new(
         SECRET_KEY, payload.encode(), hashlib.sha256
     ).hexdigest()
     return f"{_b64encode(payload.encode())}.{signature}"
 
 
-def verify_token(token: str) -> int | None:
-    """Return the user ID for a valid, unexpired token."""
+def verify_token(token: str) -> TokenPayload | None:
+    """Return signed claims for a valid, unexpired token."""
     try:
         encoded, signature = token.split(".", 1)
         payload = _b64decode(encoded).decode()
@@ -105,9 +121,14 @@ def verify_token(token: str) -> int | None:
         ).hexdigest()
         if not hmac.compare_digest(signature, expected):
             return None
-        user_id, expires_at = (int(value) for value in payload.split(":"))
-    except (ValueError, TypeError, UnicodeDecodeError):
+        claims = json.loads(payload)
+        if not isinstance(claims, dict):
+            return None
+        user_id = int(claims["uid"])
+        role = str(claims["role"])
+        expires_at = int(claims["exp"])
+    except (ValueError, TypeError, KeyError, UnicodeDecodeError):
         return None
     if expires_at < int(time.time()):
         return None
-    return user_id
+    return TokenPayload(user_id, role, expires_at)
